@@ -130,7 +130,7 @@ jobs:
             echo "GOOGLE_SERVICES_JSON_BASE64 not set; building without Firebase."
           fi
 
-      - name: Optional release signing keystore from secrets
+      - name: Release signing keystore (or installable debug fallback)
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -144,9 +144,18 @@ jobs:
             echo "RELEASE_KEYSTORE_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS" >> "$GITHUB_ENV"
             echo "RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "Release signing keystore configured."
+            echo "Release signing keystore configured from repository secrets."
           else
-            echo "Release signing secrets not fully set; APK will be unsigned."
+            KEYSTORE_PATH="$RUNNER_TEMP/emucorec-debug-signing.jks"
+            keytool -genkeypair -v -keystore "$KEYSTORE_PATH" \
+              -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "RELEASE_KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "RELEASE_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "::warning::Release signing secrets not set; signed with an ephemeral test keystore so the APK is installable. Add RELEASE_KEYSTORE_* secrets for permanent upgradeable signing."
           fi
 
       - name: Determine build parameters
