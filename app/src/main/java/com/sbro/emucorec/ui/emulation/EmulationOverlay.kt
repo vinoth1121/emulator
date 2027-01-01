@@ -483,6 +483,8 @@ fun EmulationOverlayHost(
             } finally {
                 thumbnail?.delete()
                 saveRequesting = false
+                saveRequestSaving = false
+                saveRequestDeleting = false
             }
         }
     }

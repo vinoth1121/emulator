@@ -1657,6 +1657,16 @@
     <string name="core_update_reset_kept">فرم‌ور PS3، پوشه‌های بازی، کنترل‌ها، ذخیره‌ها و کاورها باقی می‌مانند.</string>
     <string name="core_update_reset_action">بازنشانی تنظیمات</string>
     <string name="core_update_reset_keep">نگه داشتن تنظیمات فعلی</string>
+    <string name="crash_report_title">آخرین جلسه بازی به طور غیرمنتظره پایان یافت</string>
+    <string name="crash_report_body">بازی %1$s متوقف شد (%2$s). برای کمک به بررسی علت، گزارش را به اشتراک بگذارید.</string>
+    <string name="crash_report_reason_native_fatal">خطای بحرانی هسته شبیه‌ساز</string>
+    <string name="crash_report_reason_app_crash">خرابی برنامه</string>
+    <string name="crash_report_reason_low_memory">کمبود حافظه</string>
+    <string name="crash_report_reason_native_signal">سیگنال خرابی بومی</string>
+    <string name="crash_report_reason_anr">برنامه پاسخ نمی‌دهد</string>
+    <string name="crash_report_reason_unknown">خروج غیرمنتظره پردازش</string>
+    <string name="crash_report_share">اشتراک‌گذاری گزارش</string>
+    <string name="crash_report_dismiss">بستن</string>
     <string name="core_update_reset_done">تنظیمات بازنشانی شد</string>
     <string name="core_label_fighting_games">بازی‌های مبارزه‌ای</string>
     <string name="core_label_shooter_games">بازی‌های تیراندازی</string>

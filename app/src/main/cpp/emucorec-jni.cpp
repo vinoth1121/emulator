@@ -1,11 +1,16 @@
 #include <android/log.h>
 #include <dlfcn.h>
 #include <jni.h>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#ifdef EMUCOREC_HAVE_ADRENOTOOLS
+#include <adrenotools/driver.h>
+#endif
 
 // The JNI surface for com.sbro.emucorec.core.Ps3Core.
 //
@@ -30,6 +35,7 @@ struct EmuCoreCApi {
   void (*setAppBackgrounded)(bool backgrounded);
   void (*setCardboardVr)(bool enabled, int size, int spacing, int vertical);
   void (*setLogLevelFloor)(int level);
+  bool (*setVulkanDriverHandle)(void *handle);
   bool (*initialize)(std::string_view rootDir, std::string_view user);
   bool (*processCompilationQueue)(JNIEnv *env);
   bool (*startMainThreadProcessor)(JNIEnv *env);
@@ -132,6 +138,7 @@ struct EmuCoreCLibrary : EmuCoreCApi {
     result.setAppBackgrounded = reinterpret_cast<decltype(setAppBackgrounded)>(dlsym(handle, "emucorec_setAppBackgrounded"));
     result.setCardboardVr = reinterpret_cast<decltype(setCardboardVr)>(dlsym(handle, "emucorec_setCardboardVr"));
     result.setLogLevelFloor = reinterpret_cast<decltype(setLogLevelFloor)>(dlsym(handle, "emucorec_setLogLevelFloor"));
+    result.setVulkanDriverHandle = reinterpret_cast<decltype(setVulkanDriverHandle)>(dlsym(handle, "emucorec_setVulkanDriverHandle"));
     result.initialize = reinterpret_cast<decltype(initialize)>(dlsym(handle, "emucorec_initialize"));
     result.processCompilationQueue = reinterpret_cast<decltype(processCompilationQueue)>(dlsym(handle, "emucorec_processCompilationQueue"));
     result.startMainThreadProcessor = reinterpret_cast<decltype(startMainThreadProcessor)>(dlsym(handle, "emucorec_startMainThreadProcessor"));
@@ -192,6 +199,8 @@ struct EmuCoreCLibrary : EmuCoreCApi {
 };
 
 EmuCoreCLibrary emucorecLib;
+std::mutex g_driver_mutex;
+std::string g_active_driver_key;
 
 std::string unwrap(JNIEnv *env, jstring string) {
   auto resultBuffer = env->GetStringUTFChars(string, nullptr);
@@ -245,6 +254,76 @@ extern "C" JNIEXPORT void JNICALL Java_com_sbro_emucorec_core_Ps3Core_setLogLeve
     return;
   }
   emucorecLib.setLogLevelFloor(level);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_sbro_emucorec_core_Ps3Core_setVulkanDriver(
+    JNIEnv *env, jobject, jstring jhookLibDir, jstring jdriverDir, jstring jdriverLibName) {
+  if (emucorecLib.setVulkanDriverHandle == nullptr) {
+    __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                        "Core does not export emucorec_setVulkanDriverHandle; using system Vulkan driver");
+    return false;
+  }
+
+  const std::string driverDir = unwrap(env, jdriverDir);
+  const std::string driverLibName = unwrap(env, jdriverLibName);
+
+  std::lock_guard<std::mutex> lock(g_driver_mutex);
+  if (driverDir.empty() || driverLibName.empty()) {
+    if (g_active_driver_key.empty()) {
+      return true;
+    }
+    const bool ok = emucorecLib.setVulkanDriverHandle(nullptr);
+    if (ok) {
+      g_active_driver_key.clear();
+      __android_log_print(ANDROID_LOG_INFO, kLogTag, "Switched Vulkan loader back to system driver");
+    }
+    return ok;
+  }
+
+  const std::string normalizedDir =
+      driverDir.back() == '/' ? driverDir : (driverDir + "/");
+  const std::string key = normalizedDir + driverLibName;
+  if (key == g_active_driver_key) {
+    return true;
+  }
+
+#ifdef EMUCOREC_HAVE_ADRENOTOOLS
+  const std::string hookLibDir = unwrap(env, jhookLibDir);
+  void *handle = adrenotools_open_libvulkan(
+      RTLD_NOW,
+      ADRENOTOOLS_DRIVER_CUSTOM,
+      nullptr,
+      hookLibDir.c_str(),
+      normalizedDir.c_str(),
+      driverLibName.c_str(),
+      nullptr,
+      nullptr);
+  if (handle == nullptr) {
+    __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                        "adrenotools_open_libvulkan failed for %s%s; keeping previous driver",
+                        normalizedDir.c_str(), driverLibName.c_str());
+    return false;
+  }
+  const bool ok = emucorecLib.setVulkanDriverHandle(handle);
+  if (ok) {
+    g_active_driver_key = key;
+    __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                        "Bound custom Vulkan driver: %s%s",
+                        normalizedDir.c_str(), driverLibName.c_str());
+  } else {
+    __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+                        "Core rejected custom Vulkan driver handle for %s%s",
+                        normalizedDir.c_str(), driverLibName.c_str());
+  }
+  // Do not dlclose Mesa/Turnip handles during process lifetime: they can leave
+  // TLS/atexit callbacks registered that crash on unload.
+  return ok;
+#else
+  __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                      "libadrenotools not built; cannot load custom driver %s%s",
+                      normalizedDir.c_str(), driverLibName.c_str());
+  return false;
+#endif
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_sbro_emucorec_core_Ps3Core_setPrivateCacheDir(

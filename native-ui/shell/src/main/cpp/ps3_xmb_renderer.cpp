@@ -543,8 +543,10 @@ void Ps3XmbRenderer::open_options_for_current() {
     if (screen_ == Screen::Xmb && cur_cat_ >= 0 && cur_cat_ < static_cast<int>(categories_.size())) {
         const auto& cat = categories_[cur_cat_];
         int ii = cat_item_idx_[cur_cat_];
-        if (ii >= 0 && ii < static_cast<int>(cat.items.size()) && cat.items[ii].kind == 1) {
+        if (ii >= 0 && ii < static_cast<int>(cat.items.size()) && cat.items[ii].kind == 1 &&
+            last_focused_game_ >= 0 && last_focused_game_ < static_cast<int>(games_.size())) {
             opt_context_ = 0;
+            opt_target_game_ = last_focused_game_;
             opt_labels_ = {
                 tr("opt_start", "Start"),
                 tr("opt_info", "Information"),
@@ -573,11 +575,11 @@ void Ps3XmbRenderer::exec_option(int idx) {
         host_play_sound(SoundId::Decide);
         return;
     }
-    if (opt_context_ == 0 && last_focused_game_ >= 0 && last_focused_game_ < static_cast<int>(games_.size())) {
-        const auto& g = games_[last_focused_game_];
+    if (opt_context_ == 0 && opt_target_game_ >= 0 && opt_target_game_ < static_cast<int>(games_.size())) {
+        const auto& g = games_[opt_target_game_];
         if (idx == 0) {
             host_game_focused(-1);
-            launch_game_idx_ = last_focused_game_;
+            launch_game_idx_ = opt_target_game_;
             launch_state_idx_ = -1;
             launch_fired_ = false;
             trans_kind_ = 2;
@@ -651,9 +653,11 @@ void Ps3XmbRenderer::exec_confirm() {
             trans_kind_ = 3;
             trans_time_ = 0.0f;
             exit_fired_ = false;
-        } else if (k == DialogKind::DeleteGameConfirm && btn == 0 && last_focused_game_ >= 0) {
+        } else if (k == DialogKind::DeleteGameConfirm && btn == 0 &&
+                   opt_target_game_ >= 0 && opt_target_game_ < static_cast<int>(games_.size())) {
             host_play_sound(SoundId::SystemOk);
-            host_delete_game(last_focused_game_);
+            host_delete_game(opt_target_game_);
+            opt_target_game_ = -1;
         } else if (k == DialogKind::DeleteSaveConfirm && btn == 0 && list_idx_ >= 0) {
             host_play_sound(SoundId::SystemOk);
             host_delete_save_data(list_idx_);
@@ -991,9 +995,9 @@ void Ps3XmbRenderer::touch_tap(float norm_x, float norm_y) {
     for (int i = static_cast<int>(hits_.size()) - 1; i >= 0; --i) {
         const auto& h = hits_[i];
         if (tx >= h.x && tx <= h.x + h.w && ty >= h.y && ty <= h.y + h.h) {
-            if (h.kind == 5) { dlg_btn_ = 0; exec_confirm(); return; }
-            if (h.kind == 6) { dlg_btn_ = 1; exec_confirm(); return; }
-            if (h.kind == 4) { opt_idx_ = h.index; exec_option(h.index); return; }
+            if (h.kind == 5 && dlg_kind_ != DialogKind::None) { dlg_btn_ = 0; exec_confirm(); return; }
+            if (h.kind == 6 && dlg_kind_ != DialogKind::None) { dlg_btn_ = 1; exec_confirm(); return; }
+            if (h.kind == 4 && opt_open_) { opt_idx_ = h.index; exec_option(h.index); return; }
             if (h.kind == 7 || h.kind == 8) { exec_back(); return; }
             if (h.kind == 9) { open_options_for_current(); return; }
             if (h.kind == 10) {
@@ -1179,6 +1183,10 @@ void Ps3XmbRenderer::draw_xmb_icon(
 void Ps3XmbRenderer::draw(float time_sec) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!initialized_) return;
+    if (shaped_cache_dirty_) {
+        shaped_cache_dirty_ = false;
+        text_.clear_shaped_cache();
+    }
     if (last_time_ < 0.0f) last_time_ = time_sec;
     float dt = std::clamp(time_sec - last_time_, 0.001f, 0.1f);
     last_time_ = time_sec;
@@ -2113,7 +2121,8 @@ void Ps3XmbRenderer::set_strings(const std::unordered_map<std::string, std::stri
     std::lock_guard<std::mutex> lock(mutex_);
     if (strings_ == strings) return;
     strings_ = strings;
-    text_.clear_shaped_cache();
+    // Defer glDeleteTextures to the GL thread inside draw().
+    shaped_cache_dirty_ = true;
     if (initialized_) {
         int saved_sub_idx = sub_idx_;
         rebuild_categories();
@@ -2134,6 +2143,11 @@ void Ps3XmbRenderer::set_games(const std::vector<GameEntry>& games) {
         active_pic1_path_.clear();
         active_pic0_path_.clear();
     }
+    if (opt_target_game_ >= static_cast<int>(games_.size())) {
+        opt_target_game_ = -1;
+        if (opt_open_ && opt_context_ == 0) opt_open_ = false;
+        if (dlg_kind_ == DialogKind::DeleteGameConfirm) dlg_kind_ = DialogKind::None;
+    }
     if (initialized_) {
         rebuild_categories();
         notify_game_focus();
@@ -2143,18 +2157,29 @@ void Ps3XmbRenderer::set_games(const std::vector<GameEntry>& games) {
 void Ps3XmbRenderer::set_trophies(const std::vector<TrophyGameEntry>& trophies) {
     std::lock_guard<std::mutex> lock(mutex_);
     trophy_games_ = trophies;
+    if (trophy_game_idx_ >= static_cast<int>(trophy_games_.size())) {
+        trophy_game_idx_ = std::max(0, static_cast<int>(trophy_games_.size()) - 1);
+        trophy_item_idx_ = 0;
+    } else if (!trophy_games_.empty() &&
+               trophy_item_idx_ >= static_cast<int>(trophy_games_[trophy_game_idx_].trophies.size())) {
+        trophy_item_idx_ = std::max(0, static_cast<int>(trophy_games_[trophy_game_idx_].trophies.size()) - 1);
+    }
 }
 
 void Ps3XmbRenderer::set_save_data(const std::vector<SaveDataEntry>& saves) {
     std::lock_guard<std::mutex> lock(mutex_);
     save_data_ = saves;
-    if (list_idx_ >= static_cast<int>(save_data_.size())) list_idx_ = std::max(0, static_cast<int>(save_data_.size()) - 1);
+    if (screen_ == Screen::SaveDataList && list_idx_ >= static_cast<int>(save_data_.size())) {
+        list_idx_ = std::max(0, static_cast<int>(save_data_.size()) - 1);
+    }
 }
 
 void Ps3XmbRenderer::set_save_states(const std::vector<SaveStateEntry>& states) {
     std::lock_guard<std::mutex> lock(mutex_);
     save_states_ = states;
-    if (list_idx_ >= static_cast<int>(save_states_.size())) list_idx_ = std::max(0, static_cast<int>(save_states_.size()) - 1);
+    if (screen_ == Screen::SaveStateList && list_idx_ >= static_cast<int>(save_states_.size())) {
+        list_idx_ = std::max(0, static_cast<int>(save_states_.size()) - 1);
+    }
 }
 
 void Ps3XmbRenderer::set_settings(const XmbSettings& settings) {
@@ -2172,8 +2197,14 @@ void Ps3XmbRenderer::set_status(int battery_pct, bool charging, bool wifi, bool 
     wifi_on_ = wifi;
     bt_on_ = bt;
     muted_ = muted;
-    if (!user_name.empty()) user_name_ = user_name;
+    const bool user_changed = !user_name.empty() && user_name != user_name_;
+    if (user_changed) {
+        user_name_ = user_name;
+    }
     free_space_ = free_space;
+    if (user_changed && initialized_) {
+        rebuild_categories();
+    }
 }
 
 void Ps3XmbRenderer::set_system_info(const std::string& app_ver, const std::string& fw_ver,

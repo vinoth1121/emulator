@@ -22,3 +22,14 @@ target_link_libraries(emucorec-jni
     android
     log
 )
+
+# Optional Adreno custom Vulkan driver support (bylaws/libadrenotools submodule).
+# Builds companion hook shared libs (libhook_impl.so, libmain_hook.so,
+# libfile_redirect_hook.so) packaged into nativeLibraryDir alongside the glue.
+set(ADRENOTOOLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libadrenotools")
+if(ANDROID_ABI STREQUAL "arm64-v8a" AND EXISTS "${ADRENOTOOLS_DIR}/CMakeLists.txt")
+    add_subdirectory("${ADRENOTOOLS_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/libadrenotools")
+    target_include_directories(emucorec-jni PRIVATE "${ADRENOTOOLS_DIR}/include")
+    target_link_libraries(emucorec-jni adrenotools)
+    target_compile_definitions(emucorec-jni PRIVATE EMUCOREC_HAVE_ADRENOTOOLS=1)
+endif()

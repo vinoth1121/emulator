@@ -94,12 +94,14 @@ class SaveDataRepository {
     }
 
     fun delete(context: Context, saveId: String): Boolean {
+        if (!isSafeSaveId(saveId)) return false
         val targets = saveRoots(context).map { root -> File(root, saveId) }.filter(File::exists)
         if (targets.isEmpty()) return true
         return targets.all { target -> runCatching { target.deleteRecursively() }.getOrDefault(false) }
     }
 
     fun exportToZip(context: Context, saveId: String, destination: Uri): Result<Unit> = runCatching {
+        require(isSafeSaveId(saveId)) { "Invalid save ID." }
         val source = saveRoots(context)
             .map { root -> File(root, saveId) }
             .firstOrNull { it.isDirectory }
@@ -129,11 +131,10 @@ class SaveDataRepository {
     }
 
     fun importFromZip(context: Context, source: Uri, targetSaveId: String? = null): SaveDataImportResult {
-        val importRoot = File(EmulatorStorage.cacheRoot(context), "save_import").apply {
-            deleteRecursively()
+        if (targetSaveId != null && !isSafeSaveId(targetSaveId)) return SaveDataImportResult.UnsafeArchive
+        val extractedRoot = File(EmulatorStorage.cacheRoot(context), "save_import/${UUID.randomUUID()}").apply {
             mkdirs()
         }
-        val extractedRoot = File(importRoot, UUID.randomUUID().toString()).apply { mkdirs() }
         return try {
             val safe = context.contentResolver.openInputStream(source)?.use { input ->
                 ZipInputStream(input.buffered()).use { zip -> zip.extractSafelyTo(extractedRoot) }
@@ -146,6 +147,7 @@ class SaveDataRepository {
             val saveId = targetSaveId?.takeIf(String::isNotBlank)
                 ?: singleRoot?.name?.takeIf(String::isNotBlank)
                 ?: return SaveDataImportResult.UnknownTarget
+            if (!isSafeSaveId(saveId)) return SaveDataImportResult.UnsafeArchive
             val contentRoot = when {
                 targetSaveId != null && singleRoot != null -> singleRoot
                 singleRoot != null && targetSaveId == null -> singleRoot
@@ -156,16 +158,14 @@ class SaveDataRepository {
         } catch (error: Throwable) {
             SaveDataImportResult.Failure(error)
         } finally {
-            importRoot.deleteRecursively()
+            extractedRoot.deleteRecursively()
         }
     }
 
     fun importAllFromZip(context: Context, source: Uri): SaveDataBulkImportResult {
-        val importRoot = File(EmulatorStorage.cacheRoot(context), "save_import_all").apply {
-            deleteRecursively()
+        val extractedRoot = File(EmulatorStorage.cacheRoot(context), "save_import_all/${UUID.randomUUID()}").apply {
             mkdirs()
         }
-        val extractedRoot = File(importRoot, UUID.randomUUID().toString()).apply { mkdirs() }
         return try {
             val safe = context.contentResolver.openInputStream(source)?.use { input ->
                 ZipInputStream(input.buffered()).use { zip -> zip.extractSafelyTo(extractedRoot) }
@@ -185,59 +185,67 @@ class SaveDataRepository {
         } catch (error: Throwable) {
             SaveDataBulkImportResult.Failure(error)
         } finally {
-            importRoot.deleteRecursively()
+            extractedRoot.deleteRecursively()
         }
     }
 
     private fun replaceSaveDirectory(context: Context, saveId: String, source: File) {
         val saveRoot = EmulatorStorage.hdd0SaveDataRoot(context)
         val target = File(saveRoot, saveId)
-        val backup = File(EmulatorStorage.cacheRoot(context), "save_backup/$saveId-${System.currentTimeMillis()}")
+        val backup = File(EmulatorStorage.cacheRoot(context), "save_backup/$saveId-${UUID.randomUUID()}")
+        var backupComplete = false
+        var targetDeleted = false
         runCatching {
             if (target.exists()) {
                 backup.parentFile?.mkdirs()
-                target.copyRecursively(backup, overwrite = true)
-                target.deleteRecursively()
+                check(target.copyRecursively(backup, overwrite = true)) { "Failed to back up existing save data." }
+                backupComplete = true
+                check(target.deleteRecursively()) { "Failed to clear existing save data." }
+                targetDeleted = true
             }
             target.mkdirs()
-            source.copyRecursively(target, overwrite = true)
+            check(source.copyRecursively(target, overwrite = true)) { "Failed to copy imported save data." }
             backup.deleteRecursively()
         }.onFailure { error ->
-            target.deleteRecursively()
-            if (backup.exists()) {
-                backup.copyRecursively(target, overwrite = true)
-                backup.deleteRecursively()
+            if (targetDeleted || backupComplete) {
+                target.deleteRecursively()
+                if (backupComplete && backup.exists()) {
+                    backup.copyRecursively(target, overwrite = true)
+                }
             }
+            if (backup.exists()) backup.deleteRecursively()
             throw error
         }
     }
 
     private fun replaceSaveDirectories(context: Context, sourcesBySaveId: Map<String, File>) {
         val saveRoot = EmulatorStorage.hdd0SaveDataRoot(context).apply { mkdirs() }
-        val backupRoot = File(EmulatorStorage.cacheRoot(context), "save_bulk_restore/${System.currentTimeMillis()}").apply {
-            deleteRecursively()
+        val backupRoot = File(EmulatorStorage.cacheRoot(context), "save_bulk_restore/${UUID.randomUUID()}").apply {
             mkdirs()
         }
-        val touchedSaveIds = mutableListOf<String>()
+        val backedUpIds = mutableSetOf<String>()
+        val modifiedIds = mutableSetOf<String>()
         try {
             sourcesBySaveId.forEach { (saveId, source) ->
                 val target = File(saveRoot, saveId)
-                touchedSaveIds += saveId
                 if (target.exists()) {
-                    target.copyRecursively(File(backupRoot, saveId), overwrite = true)
-                    target.deleteRecursively()
+                    val backup = File(backupRoot, saveId)
+                    check(target.copyRecursively(backup, overwrite = true)) { "Failed to back up save data for $saveId." }
+                    backedUpIds += saveId
+                    check(target.deleteRecursively()) { "Failed to clear existing save data for $saveId." }
                 }
+                modifiedIds += saveId
                 target.mkdirs()
-                source.copyRecursively(target, overwrite = true)
+                check(source.copyRecursively(target, overwrite = true)) { "Failed to copy imported save data for $saveId." }
             }
             backupRoot.deleteRecursively()
         } catch (error: Throwable) {
-            touchedSaveIds.forEach { saveId ->
+            modifiedIds.forEach { saveId ->
                 val target = File(saveRoot, saveId)
                 target.deleteRecursively()
-                val backup = File(backupRoot, saveId)
-                if (backup.exists()) {
-                    backup.copyRecursively(target, overwrite = true)
+                if (saveId in backedUpIds) {
+                    val backup = File(backupRoot, saveId)
+                    if (backup.exists()) backup.copyRecursively(target, overwrite = true)
                 }
             }
             backupRoot.deleteRecursively()

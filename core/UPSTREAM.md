@@ -8,6 +8,7 @@ there is taken one at a time, after it has been checked in this tree.
 
 | Source | Snapshot | Date |
 | --- | --- | --- |
+| RPCS3 | [`1d1f4711c`](https://github.com/RPCS3/rpcs3/commit/1d1f4711c) | 28 December 2026 |
 | RPCS3 | [`127867be7`](https://github.com/RPCS3/rpcs3/commit/127867be7) | 26 December 2026 |
 | RPCS3 | [`47599599a4`](https://github.com/RPCS3/rpcs3/commit/47599599a4) | 9 November 2026 |
 | ARMSX3 | [`284b8c06b2`](https://github.com/ARMSX2/ARMSX3/commit/284b8c06b2) | 9 November 2026 |
@@ -24,6 +25,10 @@ there is taken one at a time, after it has been checked in this tree.
    deterministic. It leaves file formats, network identifiers, configuration
    keys, URLs and existing copyright notices alone.
 4. Move the submodules to the revisions upstream pins, then build and test.
+
+## 28 December 2026: RPCS3 `1d1f4711c`
+
+Merged into ECC (`9cf35014d`): colour targets that share memory.
 
 ## 26 December 2026: RPCS3 `127867be7`
 

@@ -38,8 +38,8 @@ data class CloudEmulatorProfile(
  */
 class CloudEmulatorSettingsRepository(context: Context) {
     private val appContext = context.applicationContext
-    private val auth = FirebaseAuth.getInstance()
-    private val firestore = FirebaseFirestore.getInstance()
+    private val auth: FirebaseAuth? = FirebaseAvailability.authOrNull()
+    private val firestore: FirebaseFirestore? = FirebaseAvailability.firestoreOrNull()
     private val preferences = AppPreferences(appContext)
     private val settingsRepository = SettingsBackupRepository(
         appContext,
@@ -49,8 +49,9 @@ class CloudEmulatorSettingsRepository(context: Context) {
     )
 
     suspend fun loadProfiles(): List<CloudEmulatorProfile> {
-        val uid = auth.currentUser?.uid ?: return emptyList()
-        return profileCollection(uid)
+        val uid = auth?.currentUser?.uid ?: return emptyList()
+        val collection = profileCollection(uid) ?: return emptyList()
+        return collection
             .orderBy(FIELD_UPDATED_AT, com.google.firebase.firestore.Query.Direction.DESCENDING)
             .limit(MAX_PROFILES.toLong())
             .get()
@@ -60,7 +61,8 @@ class CloudEmulatorSettingsRepository(context: Context) {
     }
 
     suspend fun saveCurrent(name: String, replaceProfileId: String? = null): CloudEmulatorProfile {
-        val uid = auth.currentUser?.uid ?: error("Sign in is required")
+        val uid = auth?.currentUser?.uid ?: error("Sign in is required")
+        val collection = profileCollection(uid) ?: error("Firebase is not configured in this build")
         val normalizedName = name.trim().replace(Regex("\\s+"), " ").take(MAX_NAME_LENGTH)
         require(normalizedName.isNotEmpty()) { "Profile name is required" }
 
@@ -81,7 +83,7 @@ class CloudEmulatorSettingsRepository(context: Context) {
         require(payloadBytes <= MAX_PAYLOAD_BYTES) { "The emulator profile is too large to sync" }
 
         val device = ProfileDeviceInfoProvider.current(appContext)
-        val document = profileCollection(uid).document(profileId)
+        val document = collection.document(profileId)
         val current = document.get().await()
         val data = mutableMapOf<String, Any>(
             "uid" to uid,
@@ -108,8 +110,9 @@ class CloudEmulatorSettingsRepository(context: Context) {
     }
 
     suspend fun restore(profileId: String) {
-        val uid = auth.currentUser?.uid ?: error("Sign in is required")
-        val snapshot = profileCollection(uid).document(profileId).get().await()
+        val uid = auth?.currentUser?.uid ?: error("Sign in is required")
+        val collection = profileCollection(uid) ?: error("Firebase is not configured in this build")
+        val snapshot = collection.document(profileId).get().await()
         require(snapshot.exists()) { "Cloud profile was not found" }
         val schemaVersion = snapshot.getLong("schemaVersion")?.toInt() ?: 0
         require(schemaVersion in 1..SCHEMA_VERSION) { "This profile was created by a newer app version" }
@@ -125,13 +128,13 @@ class CloudEmulatorSettingsRepository(context: Context) {
     }
 
     suspend fun delete(profileId: String) {
-        val uid = auth.currentUser?.uid ?: return
-        profileCollection(uid).document(profileId).delete().await()
+        val uid = auth?.currentUser?.uid ?: return
+        profileCollection(uid)?.document(profileId)?.delete()?.await()
     }
 
-    private fun profileCollection(uid: String) = firestore.collection(USERS)
-        .document(uid)
-        .collection(EMULATOR_PROFILES)
+    private fun profileCollection(uid: String) = firestore?.collection(USERS)
+        ?.document(uid)
+        ?.collection(EMULATOR_PROFILES)
 
     /** Device-local storage locations and file paths never leave the device. */
     private fun sanitizePortableSettings(root: JSONObject): JSONObject {

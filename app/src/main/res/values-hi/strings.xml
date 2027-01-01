@@ -1663,6 +1663,16 @@
     <string name="core_update_reset_kept">PS3 फ़र्मवेयर, गेम के फ़ोल्डर, कंट्रोल, सेव और कवर वैसे ही रहेंगे।</string>
     <string name="core_update_reset_action">सेटिंग्स रीसेट करें</string>
     <string name="core_update_reset_keep">मौजूदा सेटिंग्स रखें</string>
+    <string name="crash_report_title">पिछला गेम सत्र अप्रत्याशित रूप से बंद हो गया</string>
+    <string name="crash_report_body">%1$s बंद हो गया (%2$s)। कारण समझने के लिए रिपोर्ट साझा करें।</string>
+    <string name="crash_report_reason_native_fatal">एम्यूलेटर कोर गंभीर त्रुटि</string>
+    <string name="crash_report_reason_app_crash">ऐप क्रैश</string>
+    <string name="crash_report_reason_low_memory">मेमोरी समाप्त</string>
+    <string name="crash_report_reason_native_signal">नेटिव क्रैश सिग्नल</string>
+    <string name="crash_report_reason_anr">ऐप ने प्रतिक्रिया देना बंद कर दिया</string>
+    <string name="crash_report_reason_unknown">प्रक्रिया अप्रत्याशित रूप से बंद हुई</string>
+    <string name="crash_report_share">रिपोर्ट साझा करें</string>
+    <string name="crash_report_dismiss">बंद करें</string>
     <string name="core_update_reset_done">सेटिंग्स रीसेट हो गईं</string>
     <string name="core_label_fighting_games">फ़ाइटिंग गेम</string>
     <string name="core_label_shooter_games">शूटिंग गेम</string>

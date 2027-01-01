@@ -13,13 +13,14 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class FirebaseProfileBackupRepository(
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
+    private val auth: FirebaseAuth? = FirebaseAvailability.authOrNull(),
+    private val firestore: FirebaseFirestore? = FirebaseAvailability.firestoreOrNull()
 ) {
-    private val backups = firestore.collection("profile_backups")
+    private val backups get() = firestore?.collection("profile_backups")
 
     suspend fun backup(entries: List<ProfileGameListEntry>) {
-        val user = auth.currentUser ?: error("Sign in before backing up your profile.")
+        val user = auth?.currentUser ?: error("Sign in before backing up your profile.")
+        val collection = backups ?: error("Firebase is not configured in this build.")
         val payload = mapOf(
             "uid" to user.uid,
             "version" to 1,
@@ -34,12 +35,13 @@ class FirebaseProfileBackupRepository(
             },
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        backups.document(user.uid).set(payload).await()
+        collection.document(user.uid).set(payload).await()
     }
 
     suspend fun restore(): List<ProfileGameListEntry> {
-        val user = auth.currentUser ?: error("Sign in before restoring your profile.")
-        val document = backups.document(user.uid).get().await()
+        val user = auth?.currentUser ?: error("Sign in before restoring your profile.")
+        val collection = backups ?: error("Firebase is not configured in this build.")
+        val document = collection.document(user.uid).get().await()
         val items = document.get("items") as? List<*> ?: return emptyList()
         return items.mapNotNull { raw ->
             val item = raw as? Map<*, *> ?: return@mapNotNull null

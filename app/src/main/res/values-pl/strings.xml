@@ -1663,6 +1663,16 @@
     <string name="core_update_reset_kept">Firmware PS3, foldery z grami, sterowanie, zapisy i okładki zostaną.</string>
     <string name="core_update_reset_action">Zresetuj ustawienia</string>
     <string name="core_update_reset_keep">Zostaw obecne ustawienia</string>
+    <string name="crash_report_title">Ostatnia sesja gry zakończyła się nieoczekiwanie</string>
+    <string name="crash_report_body">Gra %1$s została zatrzymana (%2$s). Udostępnij raport, aby pomóc ustalić przyczynę.</string>
+    <string name="crash_report_reason_native_fatal">Krytyczny błąd rdzenia emulatora</string>
+    <string name="crash_report_reason_app_crash">Awaria aplikacji</string>
+    <string name="crash_report_reason_low_memory">Brak pamięci</string>
+    <string name="crash_report_reason_native_signal">Natywny sygnał awarii</string>
+    <string name="crash_report_reason_anr">Aplikacja przestała odpowiadać</string>
+    <string name="crash_report_reason_unknown">Nieoczekiwane zakończenie procesu</string>
+    <string name="crash_report_share">Udostępnij raport</string>
+    <string name="crash_report_dismiss">Zamknij</string>
     <string name="core_update_reset_done">Zresetowano ustawienia</string>
     <string name="core_label_fighting_games">Bijatyki</string>
     <string name="core_label_shooter_games">Strzelanki</string>

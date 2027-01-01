@@ -1663,6 +1663,16 @@
     <string name="core_update_reset_kept">PS3-Firmware, Spieleordner, Steuerung, Spielstände und Cover bleiben erhalten.</string>
     <string name="core_update_reset_action">Einstellungen zurücksetzen</string>
     <string name="core_update_reset_keep">Aktuelle Einstellungen behalten</string>
+    <string name="crash_report_title">Letzte Spielsitzung wurde unerwartet beendet</string>
+    <string name="crash_report_body">%1$s wurde beendet (%2$s). Teile den Bericht, um die Ursache einzugrenzen.</string>
+    <string name="crash_report_reason_native_fatal">Schwerwiegender Fehler im Emulator-Kern</string>
+    <string name="crash_report_reason_app_crash">App-Absturz</string>
+    <string name="crash_report_reason_low_memory">Zu wenig Arbeitsspeicher</string>
+    <string name="crash_report_reason_native_signal">Nativer Absturz (Signal)</string>
+    <string name="crash_report_reason_anr">App reagiert nicht mehr</string>
+    <string name="crash_report_reason_unknown">Unerwartetes Prozessende</string>
+    <string name="crash_report_share">Bericht teilen</string>
+    <string name="crash_report_dismiss">Schließen</string>
     <string name="core_update_reset_done">Einstellungen zurückgesetzt</string>
     <string name="core_label_fighting_games">Kampfspiele</string>
     <string name="core_label_shooter_games">Shooter</string>

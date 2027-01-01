@@ -35,17 +35,18 @@ data class ProfileFeedEvent(
 )
 
 class ProfileSocialRepository {
-    private val auth = FirebaseAuth.getInstance()
-    private val firestore = FirebaseFirestore.getInstance()
+    private val auth: FirebaseAuth? = FirebaseAvailability.authOrNull()
+    private val firestore: FirebaseFirestore? = FirebaseAvailability.firestoreOrNull()
 
     fun observeFriendships(): Flow<List<ProfileFriendship>> = callbackFlow {
-        val uid = auth.currentUser?.uid
-        if (uid == null) {
+        val uid = auth?.currentUser?.uid
+        val db = firestore
+        if (uid == null || db == null) {
             trySend(emptyList())
             close()
             return@callbackFlow
         }
-        val registration = firestore.collection(FRIENDSHIPS)
+        val registration = db.collection(FRIENDSHIPS)
             .whereArrayContains("members", uid)
             .orderBy("updatedAt", Query.Direction.DESCENDING)
             .limit(MAX_FRIENDSHIPS.toLong())
@@ -60,12 +61,13 @@ class ProfileSocialRepository {
     }
 
     fun observeFeed(profileUid: String): Flow<List<ProfileFeedEvent>> = callbackFlow {
-        if (auth.currentUser == null) {
+        val db = firestore
+        if (auth?.currentUser == null || db == null) {
             trySend(emptyList())
             close()
             return@callbackFlow
         }
-        val registration = firestore.collection(PUBLIC_PROFILES).document(profileUid).collection(FEED)
+        val registration = db.collection(PUBLIC_PROFILES).document(profileUid).collection(FEED)
             .whereEqualTo("visibility", "public")
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(MAX_FEED.toLong())
@@ -80,13 +82,14 @@ class ProfileSocialRepository {
     }
 
     fun observeBlockedUids(): Flow<List<String>> = callbackFlow {
-        val uid = auth.currentUser?.uid
-        if (uid == null) {
+        val uid = auth?.currentUser?.uid
+        val db = firestore
+        if (uid == null || db == null) {
             trySend(emptyList())
             close()
             return@callbackFlow
         }
-        val registration = firestore.collection(USERS).document(uid).collection(BLOCKS)
+        val registration = db.collection(USERS).document(uid).collection(BLOCKS)
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
@@ -99,11 +102,12 @@ class ProfileSocialRepository {
     }
 
     suspend fun sendFriendRequest(otherUid: String) {
-        val uid = auth.currentUser?.uid ?: error("Sign in is required")
+        val uid = auth?.currentUser?.uid ?: error("Sign in is required")
+        val db = firestore ?: error("Firebase is not configured in this build")
         require(otherUid.isNotBlank() && otherUid != uid) { "Invalid player" }
         val members = listOf(uid, otherUid).sorted()
         val id = friendshipId(uid, otherUid)
-        firestore.collection(FRIENDSHIPS).document(id).set(mapOf(
+        db.collection(FRIENDSHIPS).document(id).set(mapOf(
             "id" to id,
             "members" to members,
             "requestedBy" to uid,
@@ -114,34 +118,39 @@ class ProfileSocialRepository {
     }
 
     suspend fun acceptFriendRequest(friendshipId: String) {
-        firestore.collection(FRIENDSHIPS).document(friendshipId).update(mapOf(
+        val db = firestore ?: error("Firebase is not configured in this build")
+        db.collection(FRIENDSHIPS).document(friendshipId).update(mapOf(
             "status" to "accepted",
             "updatedAt" to FieldValue.serverTimestamp()
         )).await()
     }
 
     suspend fun removeFriendship(friendshipId: String) {
-        firestore.collection(FRIENDSHIPS).document(friendshipId).delete().await()
+        val db = firestore ?: return
+        db.collection(FRIENDSHIPS).document(friendshipId).delete().await()
     }
 
     suspend fun block(otherUid: String) {
-        val uid = auth.currentUser?.uid ?: error("Sign in is required")
+        val uid = auth?.currentUser?.uid ?: error("Sign in is required")
+        val db = firestore ?: error("Firebase is not configured in this build")
         require(otherUid.isNotBlank() && otherUid != uid) { "Invalid player" }
-        firestore.collection(USERS).document(uid).collection(BLOCKS).document(otherUid).set(
+        db.collection(USERS).document(uid).collection(BLOCKS).document(otherUid).set(
             mapOf("uid" to uid, "blockedUid" to otherUid, "createdAt" to FieldValue.serverTimestamp())
         ).await()
         // A relationship may not exist; blocking must still succeed in that case.
-        runCatching { firestore.collection(FRIENDSHIPS).document(friendshipId(uid, otherUid)).delete().await() }
+        runCatching { db.collection(FRIENDSHIPS).document(friendshipId(uid, otherUid)).delete().await() }
     }
 
     suspend fun unblock(otherUid: String) {
-        val uid = auth.currentUser?.uid ?: return
-        firestore.collection(USERS).document(uid).collection(BLOCKS).document(otherUid).delete().await()
+        val uid = auth?.currentUser?.uid ?: return
+        val db = firestore ?: return
+        db.collection(USERS).document(uid).collection(BLOCKS).document(otherUid).delete().await()
     }
 
     suspend fun isBlocked(otherUid: String): Boolean {
-        val uid = auth.currentUser?.uid ?: return false
-        return firestore.collection(USERS).document(uid).collection(BLOCKS).document(otherUid).get().await().exists()
+        val uid = auth?.currentUser?.uid ?: return false
+        val db = firestore ?: return false
+        return db.collection(USERS).document(uid).collection(BLOCKS).document(otherUid).get().await().exists()
     }
 
     private fun DocumentSnapshot.toFriendship(uid: String): ProfileFriendship? {

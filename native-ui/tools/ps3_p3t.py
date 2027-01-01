@@ -81,7 +81,7 @@ def parse_p3t(data: bytes) -> dict[str, bytes]:
 
 
 if __name__ == "__main__":
-    p3t = Path(r"P:\AndroidStudioProjects\EmuCoreC\native-ui\firmware\dev_flash\dev_flash\vsh\resource\theme\01.p3t")
+    p3t = Path(__file__).resolve().parents[1] / "firmware" / "dev_flash" / "dev_flash" / "vsh" / "resource" / "theme" / "01.p3t"
     entries = parse_p3t(p3t.read_bytes())
     print(f"01.p3t: {len(entries)} file entries")
     for k in sorted(entries):

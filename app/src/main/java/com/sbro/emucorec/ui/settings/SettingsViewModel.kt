@@ -51,6 +51,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 data class SettingsUiState(
@@ -131,7 +133,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch {
             customizationPreferences.settings.collect { customization ->
-                _uiState.value = _uiState.value.copy(customization = customization)
+                _uiState.update { it.copy(customization = customization) }
             }
         }
         coreSettingsSaveJob = viewModelScope.launch(Dispatchers.IO) {
@@ -165,32 +167,40 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (_uiState.value.storageChangeInProgress) return
         val context = getApplication<Application>()
         val restartRequired = NativeLibraryLoader.isNativeSessionInitialized()
-        _uiState.value = _uiState.value.copy(
-            storageChangeInProgress = true,
-            storageMigration = StorageMigrationUiState(visible = true)
-        )
+        _uiState.update {
+            it.copy(
+                storageChangeInProgress = true,
+                storageMigration = StorageMigrationUiState(visible = true)
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
+            val migrationResult = runCatching {
                 selectRoot(context, ::updateStorageMigrationProgress)
                 val config = coreConfigRepository.ensureDefaultsPersisted()
-                _uiState.value = _uiState.value.copy(
-                    storagePath = EmulatorStorage.ps3Root(context).absolutePath,
-                    storageLocations = EmulatorStorage.availableStorageLocations(context),
-                    coreConfig = config,
-                    storageChangeInProgress = false,
-                    storageMigration = StorageMigrationUiState()
-                )
-                InstallStateBus.notifyCompleted()
-            }.onFailure {
-                _uiState.value = _uiState.value.copy(
-                    storageChangeInProgress = false,
-                    storageMigration = _uiState.value.storageMigration.copy(
-                        visible = true,
-                        errorMessage = it.message ?: "Storage migration failed"
+                _uiState.update {
+                    it.copy(
+                        storagePath = EmulatorStorage.ps3Root(context).absolutePath,
+                        storageLocations = EmulatorStorage.availableStorageLocations(context),
+                        coreConfig = config,
+                        storageChangeInProgress = false,
+                        storageMigration = StorageMigrationUiState()
                     )
-                )
-            }.onSuccess {
-                if (restartRequired) {
+                }
+                InstallStateBus.notifyCompleted()
+            }
+            migrationResult.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        storageChangeInProgress = false,
+                        storageMigration = it.storageMigration.copy(
+                            visible = true,
+                            errorMessage = error.message ?: "Storage migration failed"
+                        )
+                    )
+                }
+            }
+            if (migrationResult.isSuccess && restartRequired) {
+                withContext(Dispatchers.Main) {
                     ProcessPhoenix.triggerRebirth(context.applicationContext)
                 }
             }
@@ -199,19 +209,21 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissStorageMigrationDialog() {
         if (_uiState.value.storageChangeInProgress) return
-        _uiState.value = _uiState.value.copy(storageMigration = StorageMigrationUiState())
+        _uiState.update { it.copy(storageMigration = StorageMigrationUiState()) }
     }
 
     private fun updateStorageMigrationProgress(progress: StorageMigrationProgress) {
-        _uiState.value = _uiState.value.copy(
-            storageMigration = StorageMigrationUiState(
-                visible = true,
-                copiedFiles = progress.copiedFiles,
-                skippedFiles = progress.skippedFiles,
-                totalFiles = progress.totalFiles,
-                currentPath = progress.currentPath
+        _uiState.update {
+            it.copy(
+                storageMigration = StorageMigrationUiState(
+                    visible = true,
+                    copiedFiles = progress.copiedFiles,
+                    skippedFiles = progress.skippedFiles,
+                    totalFiles = progress.totalFiles,
+                    currentPath = progress.currentPath
+                )
             )
-        )
+        }
     }
 
     fun exportSettingsBackup(uri: Uri, onComplete: (Result<Unit>) -> Unit) {
@@ -425,9 +437,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateCoreSettings(transform: (Ps3CoreConfig) -> Ps3CoreConfig) {
-        val updated = transform(_uiState.value.coreConfig)
-        _uiState.value = _uiState.value.copy(coreConfig = updated)
-        coreSettingsSaveQueue.trySend(updated)
+        val next = _uiState.updateAndGet { it.copy(coreConfig = transform(it.coreConfig)) }
+        coreSettingsSaveQueue.trySend(next.coreConfig)
     }
 
     override fun onCleared() {
@@ -468,15 +479,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val result = runCatching {
                 val driverName = gpuDriverManager.installFromArchive(uri)
                 val installedDrivers = gpuDriverManager.listInstalledDrivers()
+                _uiState.update { it.copy(installedGpuDrivers = installedDrivers) }
                 if (applyGlobally) {
-                    val updated = _uiState.value.coreConfig.copy(customDriverName = driverName)
-                    coreConfigRepository.save(updated)
-                    _uiState.value = _uiState.value.copy(
-                        coreConfig = updated,
-                        installedGpuDrivers = installedDrivers
-                    )
-                } else {
-                    _uiState.value = _uiState.value.copy(installedGpuDrivers = installedDrivers)
+                    updateCoreSettings { it.copy(customDriverName = driverName) }
                 }
                 driverName
             }
@@ -489,23 +494,29 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun refreshGpuDriverCatalog() {
         if (_uiState.value.gpuDriverCatalogLoading) return
         viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = _uiState.value.copy(
-                gpuDriverCatalogLoading = true,
-                gpuDriverCatalogError = null
-            )
+            _uiState.update {
+                it.copy(
+                    gpuDriverCatalogLoading = true,
+                    gpuDriverCatalogError = null
+                )
+            }
             runCatching {
                 gpuDriverCatalogRepository.loadCatalog()
             }.onSuccess { drivers ->
-                _uiState.value = _uiState.value.copy(
-                    remoteGpuDrivers = drivers,
-                    gpuDriverCatalogLoading = false,
-                    gpuDriverCatalogError = null
-                )
+                _uiState.update {
+                    it.copy(
+                        remoteGpuDrivers = drivers,
+                        gpuDriverCatalogLoading = false,
+                        gpuDriverCatalogError = null
+                    )
+                }
             }.onFailure { error ->
-                _uiState.value = _uiState.value.copy(
-                    gpuDriverCatalogLoading = false,
-                    gpuDriverCatalogError = error.message ?: "Could not load GPU driver catalog"
-                )
+                _uiState.update {
+                    it.copy(
+                        gpuDriverCatalogLoading = false,
+                        gpuDriverCatalogError = error.message ?: "Could not load GPU driver catalog"
+                    )
+                }
             }
         }
     }
@@ -513,32 +524,26 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun installRemoteGpuDriver(driver: RemoteGpuDriver, applyGlobally: Boolean = true, onComplete: (Result<String>) -> Unit) {
         if (_uiState.value.gpuDriverDownloads.containsKey(driver.id)) return
         viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = _uiState.value.copy(
-                gpuDriverDownloads = _uiState.value.gpuDriverDownloads + (driver.id to 0f)
-            )
+            _uiState.update {
+                it.copy(gpuDriverDownloads = it.gpuDriverDownloads + (driver.id to 0f))
+            }
             val result = runCatching {
                 val archive = gpuDriverCatalogRepository.downloadDriver(driver) { progress ->
-                    _uiState.value = _uiState.value.copy(
-                        gpuDriverDownloads = _uiState.value.gpuDriverDownloads + (driver.id to progress)
-                    )
+                    _uiState.update {
+                        it.copy(gpuDriverDownloads = it.gpuDriverDownloads + (driver.id to progress))
+                    }
                 }
                 val driverName = gpuDriverManager.installFromArchive(archive)
                 val installedDrivers = gpuDriverManager.listInstalledDrivers()
+                _uiState.update { it.copy(installedGpuDrivers = installedDrivers) }
                 if (applyGlobally) {
-                    val updated = _uiState.value.coreConfig.copy(customDriverName = driverName)
-                    coreConfigRepository.save(updated)
-                    _uiState.value = _uiState.value.copy(
-                        coreConfig = updated,
-                        installedGpuDrivers = installedDrivers
-                    )
-                } else {
-                    _uiState.value = _uiState.value.copy(installedGpuDrivers = installedDrivers)
+                    updateCoreSettings { it.copy(customDriverName = driverName) }
                 }
                 driverName
             }
-            _uiState.value = _uiState.value.copy(
-                gpuDriverDownloads = _uiState.value.gpuDriverDownloads - driver.id
-            )
+            _uiState.update {
+                it.copy(gpuDriverDownloads = it.gpuDriverDownloads - driver.id)
+            }
             withContext(Dispatchers.Main) {
                 onComplete(result)
             }
@@ -556,45 +561,48 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun removeGpuDriver(driverName: String) {
         viewModelScope.launch(Dispatchers.IO) {
             gpuDriverManager.remove(driverName)
-            val updated = if (_uiState.value.coreConfig.customDriverName == driverName) {
-                _uiState.value.coreConfig.copy(customDriverName = "")
-            } else {
-                _uiState.value.coreConfig
+            val remaining = gpuDriverManager.listInstalledDrivers()
+            _uiState.update { it.copy(installedGpuDrivers = remaining) }
+            if (_uiState.value.coreConfig.customDriverName == driverName) {
+                updateCoreSettings { config ->
+                    if (config.customDriverName == driverName) config.copy(customDriverName = "") else config
+                }
             }
-            coreConfigRepository.save(updated)
-            _uiState.value = _uiState.value.copy(
-                coreConfig = updated,
-                installedGpuDrivers = gpuDriverManager.listInstalledDrivers()
-            )
         }
     }
 
     fun loadAppReleaseHistory(showErrors: Boolean = true, forceRefresh: Boolean = false) {
         if (_uiState.value.appUpdate.historyLoading) return
         viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = _uiState.value.copy(
-                appUpdate = _uiState.value.appUpdate.copy(
-                    historyLoading = true,
-                    historyErrorMessage = null
-                )
-            )
-            runCatching {
-                appUpdateRepository.loadReleaseHistory(forceRefresh = forceRefresh)
-            }.onSuccess { releases ->
-                _uiState.value = _uiState.value.copy(
-                    appUpdate = _uiState.value.appUpdate.copy(
-                        releaseHistory = releases,
-                        historyLoading = false,
+            _uiState.update {
+                it.copy(
+                    appUpdate = it.appUpdate.copy(
+                        historyLoading = true,
                         historyErrorMessage = null
                     )
                 )
-            }.onFailure { error ->
-                _uiState.value = _uiState.value.copy(
-                    appUpdate = _uiState.value.appUpdate.copy(
-                        historyLoading = false,
-                        historyErrorMessage = if (showErrors) error.message ?: "Could not load release history" else null
+            }
+            runCatching {
+                appUpdateRepository.loadReleaseHistory(forceRefresh = forceRefresh)
+            }.onSuccess { releases ->
+                _uiState.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            releaseHistory = releases,
+                            historyLoading = false,
+                            historyErrorMessage = null
+                        )
                     )
-                )
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        appUpdate = it.appUpdate.copy(
+                            historyLoading = false,
+                            historyErrorMessage = if (showErrors) error.message ?: "Could not load release history" else null
+                        )
+                    )
+                }
             }
         }
     }

@@ -1655,6 +1655,16 @@
     <string name="core_update_reset_kept">Firmware PS3, folder game, kontrol, simpanan, dan sampul tetap ada.</string>
     <string name="core_update_reset_action">Reset pengaturan</string>
     <string name="core_update_reset_keep">Pertahankan pengaturan saat ini</string>
+    <string name="crash_report_title">Sesi permainan terakhir berakhir secara tak terduga</string>
+    <string name="crash_report_body">%1$s berhenti (%2$s). Bagikan laporan untuk membantu mendiagnosis penyebabnya.</string>
+    <string name="crash_report_reason_native_fatal">Kesalahan fatal inti emulator</string>
+    <string name="crash_report_reason_app_crash">Aplikasi berhenti mendadak</string>
+    <string name="crash_report_reason_low_memory">Memori habis</string>
+    <string name="crash_report_reason_native_signal">Sinyal crash native</string>
+    <string name="crash_report_reason_anr">Aplikasi tidak merespons</string>
+    <string name="crash_report_reason_unknown">Proses keluar secara tak terduga</string>
+    <string name="crash_report_share">Bagikan laporan</string>
+    <string name="crash_report_dismiss">Tutup</string>
     <string name="core_update_reset_done">Pengaturan telah direset</string>
     <string name="core_label_fighting_games">Game pertarungan</string>
     <string name="core_label_shooter_games">Game tembak-menembak</string>

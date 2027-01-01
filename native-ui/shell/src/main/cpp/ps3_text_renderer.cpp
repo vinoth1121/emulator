@@ -50,7 +50,7 @@ void TextRenderer::evict_if_needed() {
 }
 
 const TextRenderer::ShapedEntry* TextRenderer::get_shaped(
-    const std::string& text, int tier_px, bool bold, int max_w) {
+    const std::string& text, int tier_px, bool bold, int max_w, bool allow_evict) {
     if (text.empty()) return nullptr;
     int qmw = max_w > 0 ? std::max(64, ((max_w + 31) / 64) * 64) : 0;
     char hdr[32];
@@ -69,7 +69,7 @@ const TextRenderer::ShapedEntry* TextRenderer::get_shaped(
     if (!rasterize_shaped_line_host(text, tier_px, bold, qmw, w, h, rgba) || w <= 0 || h <= 0) {
         return nullptr;
     }
-    evict_if_needed();
+    if (allow_evict) evict_if_needed();
     ShapedEntry entry;
     entry.tex = upload_rgba_texture(w, h, rgba.data(), true, true);
     entry.w = w;
@@ -150,29 +150,41 @@ float TextRenderer::draw_tracked_wordmark(
     int tier_px = 84;
     float scale = size_px / static_cast<float>(tier_px);
 
-    // Measure individual glyph textures once (cached in shaped_cache_) without heap allocation
+    // Measure individual UTF-8 glyph textures without evicting mid-loop (keeps ShapedEntry* valid)
     struct GlyphItem { const ShapedEntry* e; float w; float h; };
     GlyphItem glyphs[64];
     size_t glyph_count = 0;
     float total_w = 0.0f;
-    char ch_s[2] = {0, 0};
-    const size_t max_chars = std::min<size_t>(text.size(), 64);
-    for (size_t i = 0; i < max_chars; ++i) {
-        ch_s[0] = text[i];
-        if (ch_s[0] == ' ') {
-            total_w += size_px * 0.34f + tracking_px;
-            glyphs[glyph_count++] = {nullptr, size_px * 0.34f, 0.0f};
+    size_t pos = 0;
+    while (pos < text.size() && glyph_count < 64) {
+        const unsigned char lead = static_cast<unsigned char>(text[pos]);
+        size_t seq_len = 1;
+        if ((lead & 0xE0) == 0xC0) seq_len = 2;
+        else if ((lead & 0xF0) == 0xE0) seq_len = 3;
+        else if ((lead & 0xF8) == 0xF0) seq_len = 4;
+        if (pos + seq_len > text.size()) seq_len = text.size() - pos;
+
+        if (seq_len == 1 && lead == ' ') {
+            if (glyph_count > 0) total_w += tracking_px;
+            const float space_w = size_px * 0.34f;
+            glyphs[glyph_count++] = {nullptr, space_w, 0.0f};
+            total_w += space_w;
+            pos += seq_len;
             continue;
         }
-        const ShapedEntry* e = get_shaped(std::string(ch_s, 1), tier_px, true, 0);
+        const ShapedEntry* e = get_shaped(text.substr(pos, seq_len), tier_px, true, 0, false);
+        pos += seq_len;
         if (!e || !e->tex.valid()) continue;
+        if (glyph_count > 0) total_w += tracking_px;
         float gw = static_cast<float>(e->w) * scale;
         float gh = static_cast<float>(e->h) * scale;
         glyphs[glyph_count++] = {e, gw, gh};
         total_w += gw;
-        if (i + 1 < max_chars) total_w += tracking_px;
     }
-    if (total_w <= 0.0f || glyph_count == 0) return 0.0f;
+    if (total_w <= 0.0f || glyph_count == 0) {
+        evict_if_needed();
+        return 0.0f;
+    }
 
     float start_x = cx - total_w * 0.5f;
 
@@ -234,6 +246,7 @@ float TextRenderer::draw_tracked_wordmark(
         }
         batch.set_blend_additive(false);
     }
+    evict_if_needed();
     return total_w;
 }
 

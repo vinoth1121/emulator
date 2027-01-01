@@ -6,6 +6,7 @@
 
 #include <android/log.h>
 #include <jni.h>
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <memory>
@@ -248,8 +249,13 @@ Java_com_sbro_emucorec_nativeui_Ps3XmbNative_nativeInit(JNIEnv* env, jclass, jst
     g_start_time = std::chrono::steady_clock::now();
     auto r = std::make_shared<ps3xmb::Ps3XmbRenderer>();
     if (!r->init(j2s(env, resourceRoot))) return JNI_FALSE;
-    std::lock_guard<std::mutex> lock(g_renderer_mtx);
-    g_renderer = std::move(r);
+    std::shared_ptr<ps3xmb::Ps3XmbRenderer> old;
+    {
+        std::lock_guard<std::mutex> lock(g_renderer_mtx);
+        old = std::move(g_renderer);
+        g_renderer = std::move(r);
+    }
+    if (old) old->shutdown();
     return JNI_TRUE;
 }
 
@@ -301,7 +307,7 @@ Java_com_sbro_emucorec_nativeui_Ps3XmbNative_nativeSetStrings(
     JNIEnv* env, jclass, jobjectArray keys, jobjectArray values) {
     auto r = get_renderer();
     if (!r || !keys || !values) return;
-    jsize n = env->GetArrayLength(keys);
+    jsize n = std::min(env->GetArrayLength(keys), env->GetArrayLength(values));
     std::unordered_map<std::string, std::string> map;
     map.reserve(n);
     for (jsize i = 0; i < n; ++i) {

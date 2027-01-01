@@ -1662,6 +1662,16 @@
     <string name="core_update_reset_kept">PS3 固件、游戏文件夹、操作设置、存档和封面都会保留。</string>
     <string name="core_update_reset_action">重置设置</string>
     <string name="core_update_reset_keep">保留当前设置</string>
+    <string name="crash_report_title">上次游戏会话意外结束</string>
+    <string name="crash_report_body">%1$s 已停止（%2$s）。分享报告以帮助排查原因。</string>
+    <string name="crash_report_reason_native_fatal">模拟器核心致命错误</string>
+    <string name="crash_report_reason_app_crash">应用崩溃</string>
+    <string name="crash_report_reason_low_memory">内存不足</string>
+    <string name="crash_report_reason_native_signal">原生崩溃信号</string>
+    <string name="crash_report_reason_anr">应用无响应</string>
+    <string name="crash_report_reason_unknown">进程意外退出</string>
+    <string name="crash_report_share">分享报告</string>
+    <string name="crash_report_dismiss">关闭</string>
     <string name="core_update_reset_done">设置已重置</string>
     <string name="core_label_fighting_games">格斗游戏</string>
     <string name="core_label_shooter_games">射击游戏</string>

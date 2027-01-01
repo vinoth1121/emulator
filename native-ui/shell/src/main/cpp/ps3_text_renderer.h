@@ -68,7 +68,7 @@ private:
         uint64_t last_use = 0;
     };
 
-    const ShapedEntry* get_shaped(const std::string& text, int px, bool bold, int max_w);
+    const ShapedEntry* get_shaped(const std::string& text, int px, bool bold, int max_w, bool allow_evict = true);
     void evict_if_needed();
 
     // Always route through shaped cache (fast, razor-sharp, supports all 18 scripts + RTL + CJK!)

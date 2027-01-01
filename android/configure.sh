@@ -10,7 +10,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-: "${ANDROID_HOME:=$HOME/Library/Android/sdk}"
+case "$(uname -s)" in
+  Darwin*) DEFAULT_SDK="$HOME/Library/Android/sdk" ;;
+  *) DEFAULT_SDK="$HOME/Android/Sdk" ;;
+esac
+ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$DEFAULT_SDK}}"
 # NDK 29 (clang 21), NOT NDK 28.2 (clang 19.0.1).
 # Upstream's stated floor is clang-19 and 28.2 sits exactly on it, but clang
 # 19.0.1 mis-analyses fmt::throw_exception -- that is a CTAD struct whose
@@ -25,18 +29,23 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 : "${ANDROID_API:=29}"          # keep in step with the app's minSdk (29) and configure-core.cmd
 : "${BUILD_DIR:=$ROOT/build-android}"
 
-NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
-CM="$ANDROID_HOME/cmake/$CMAKE_VERSION/bin"
+NDK="${NDK_DIR:-$ANDROID_SDK/ndk/$NDK_VERSION}"
+CM="$ANDROID_SDK/cmake/$CMAKE_VERSION/bin"
+CMAKE_EXE="${CMAKE_BIN:-$CM/cmake}"
+NINJA_EXE="${NINJA_BIN:-$CM/ninja}"
 
 [ -d "$NDK" ] || { echo "NDK not found: $NDK" >&2; exit 1; }
-[ -x "$CM/cmake" ] || { echo "cmake not found: $CM/cmake" >&2; exit 1; }
+[ -x "$CMAKE_EXE" ] || CMAKE_EXE="$(command -v cmake || true)"
+[ -x "$NINJA_EXE" ] || NINJA_EXE="$(command -v ninja || true)"
+[ -x "$CMAKE_EXE" ] || { echo "cmake not found: $CM/cmake" >&2; exit 1; }
+[ -x "$NINJA_EXE" ] || { echo "ninja not found: $CM/ninja" >&2; exit 1; }
 
-exec "$CM/cmake" -S "$ROOT/core" -B "$BUILD_DIR" -G Ninja \
+exec "$CMAKE_EXE" -S "$ROOT/core" -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a \
   -DANDROID_PLATFORM="android-$ANDROID_API" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_MAKE_PROGRAM="$CM/ninja" \
+  -DCMAKE_MAKE_PROGRAM="$NINJA_EXE" \
   `# wrong-for-cross-compile upstream defaults` \
   -DUSE_NATIVE_INSTRUCTIONS=OFF \
   -DUSE_SDL=OFF \
@@ -59,6 +68,7 @@ exec "$CM/cmake" -S "$ROOT/core" -B "$BUILD_DIR" -G Ninja \
   `# LTO on: upstream's own default (ThinLTO via CMake IPO). EMUCOREC_LTO=OFF restores the` \
   `# bring-up setup. See android/CMakeLists.txt for the matching glue library settings.` \
   -DUSE_LTO="${EMUCOREC_LTO:-ON}" \
+  -DECC_DEBUG_TOOLS:BOOL="${ECC_DEBUG_TOOLS:-OFF}" \
   `# No debug info in Release objects: the .so is stripped anyway, so the shipped binary is` \
   `# unchanged while the build tree shrinks by ~1 GB.` \
   "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g0" \

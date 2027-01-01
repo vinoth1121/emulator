@@ -24,6 +24,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
@@ -51,6 +53,7 @@ class GameManagerViewModel(application: Application) : AndroidViewModel(applicat
     private val profileSaveQueue = Channel<ProfileWriteRequest>(Channel.UNLIMITED)
     private val latestProfileWrites = linkedMapOf<String, ProfileWriteRequest>()
     private val profileSaveJob: Job
+    private var refreshJob: Job? = null
 
     private val _uiState = MutableStateFlow(GameManagerUiState())
     val uiState: StateFlow<GameManagerUiState> = _uiState.asStateFlow()
@@ -87,7 +90,8 @@ class GameManagerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun refresh(preferredTitleId: String? = _uiState.value.selectedTitleId) {
         val context = getApplication<Application>()
-        viewModelScope.launch(Dispatchers.IO) {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch(Dispatchers.IO) {
             val games = runCatching { gameRepository.loadInstalledGames(context) }
                 .getOrElse { error ->
                     Log.e(TAG, "Game library scan failed", error)
@@ -127,52 +131,58 @@ class GameManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun updateSelected(transform: (Ps3CoreConfig) -> Ps3CoreConfig) {
-        val titleId = _uiState.value.selectedTitleId ?: return
-        val updated = transform(_uiState.value.config)
-        val driverOverride = _uiState.value.customDriverOverride
-        val keyboardMouse = _uiState.value.keyboardMouse
-        _uiState.value = _uiState.value.copy(
-            config = updated,
-            hasCustomProfile = true
+        val next = _uiState.updateAndGet { state ->
+            if (state.selectedTitleId == null) state
+            else state.copy(config = transform(state.config), hasCustomProfile = true)
+        }
+        val titleId = next.selectedTitleId ?: return
+        enqueueProfileWrite(
+            ProfileWriteRequest.Save(titleId, next.config, next.customDriverOverride, next.keyboardMouse)
         )
-        enqueueProfileWrite(ProfileWriteRequest.Save(titleId, updated, driverOverride, keyboardMouse))
     }
 
     fun updateKeyboardMouse(settings: KeyboardMouseSettings?) {
         val titleId = _uiState.value.selectedTitleId ?: return
-        val state = _uiState.value
-        val hasCoreOverride = state.config != state.defaults ||
-            state.customDriverOverride != null ||
-            Ps3CoreSettingOverrides.gameOverrideCount(getApplication(), titleId) > 0
-        _uiState.value = state.copy(
-            keyboardMouse = settings,
-            hasCustomProfile = settings != null || hasCoreOverride
-        )
+        val hasCoreOverrideCount = Ps3CoreSettingOverrides.gameOverrideCount(getApplication(), titleId) > 0
+        val next = _uiState.updateAndGet { state ->
+            if (state.selectedTitleId != titleId) state
+            else {
+                val hasCoreOverride = state.config != state.defaults ||
+                    state.customDriverOverride != null ||
+                    hasCoreOverrideCount
+                state.copy(
+                    keyboardMouse = settings,
+                    hasCustomProfile = settings != null || hasCoreOverride
+                )
+            }
+        }
+        if (next.selectedTitleId != titleId) return
         enqueueProfileWrite(
             ProfileWriteRequest.Save(
                 titleId,
-                state.config,
-                state.customDriverOverride,
+                next.config,
+                next.customDriverOverride,
                 settings
             )
         )
     }
 
     fun selectCustomDriverOverride(driverName: String?) {
-        val titleId = _uiState.value.selectedTitleId ?: return
-        val defaults = _uiState.value.defaults
-        val updated = _uiState.value.config.copy(customDriverName = driverName ?: defaults.customDriverName)
-        _uiState.value = _uiState.value.copy(
-            config = updated,
-            customDriverOverride = driverName,
-            hasCustomProfile = true
-        )
+        val next = _uiState.updateAndGet { state ->
+            if (state.selectedTitleId == null) state
+            else state.copy(
+                config = state.config.copy(customDriverName = driverName ?: state.defaults.customDriverName),
+                customDriverOverride = driverName,
+                hasCustomProfile = true
+            )
+        }
+        val titleId = next.selectedTitleId ?: return
         enqueueProfileWrite(
             ProfileWriteRequest.Save(
                 titleId,
-                updated,
+                next.config,
                 driverName,
-                _uiState.value.keyboardMouse
+                next.keyboardMouse
             )
         )
     }
@@ -180,21 +190,26 @@ class GameManagerViewModel(application: Application) : AndroidViewModel(applicat
     fun refreshCustomProfileFlag() {
         val titleId = _uiState.value.selectedTitleId ?: return
         val context = getApplication<Application>()
-        _uiState.value = _uiState.value.copy(
-            hasCustomProfile = perGameRepository.hasCustomConfig(titleId) ||
-                Ps3CoreSettingOverrides.gameOverrideCount(context, titleId) > 0,
-        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val hasCustom = perGameRepository.hasCustomConfig(titleId) ||
+                Ps3CoreSettingOverrides.gameOverrideCount(context, titleId) > 0
+            _uiState.update { state ->
+                if (state.selectedTitleId == titleId) state.copy(hasCustomProfile = hasCustom) else state
+            }
+        }
     }
 
     fun resetSelectedToGlobal() {
         val titleId = _uiState.value.selectedTitleId ?: return
-        val defaults = _uiState.value.defaults
-        _uiState.value = _uiState.value.copy(
-            config = defaults,
-            customDriverOverride = null,
-            keyboardMouse = null,
-            hasCustomProfile = false
-        )
+        _uiState.update { state ->
+            if (state.selectedTitleId != titleId) state
+            else state.copy(
+                config = state.defaults,
+                customDriverOverride = null,
+                keyboardMouse = null,
+                hasCustomProfile = false
+            )
+        }
         Ps3CoreSettingOverrides.clearGame(getApplication(), titleId)
         enqueueProfileWrite(ProfileWriteRequest.Reset(titleId))
     }
@@ -202,7 +217,8 @@ class GameManagerViewModel(application: Application) : AndroidViewModel(applicat
     override fun onCleared() {
         profileSaveQueue.cancel()
         runBlocking { profileSaveJob.cancelAndJoin() }
-        latestProfileWrites.values.forEach { request ->
+        val pending = synchronized(latestProfileWrites) { latestProfileWrites.values.toList() }
+        pending.forEach { request ->
             runCatching {
                 when (request) {
                     is ProfileWriteRequest.Save -> perGameRepository.saveProfile(
@@ -220,7 +236,9 @@ class GameManagerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun enqueueProfileWrite(request: ProfileWriteRequest) {
-        latestProfileWrites[request.titleId] = request
+        synchronized(latestProfileWrites) {
+            latestProfileWrites[request.titleId] = request
+        }
         profileSaveQueue.trySend(request)
     }
 

@@ -44,7 +44,7 @@ data class MyListsUiState(
 class MyListsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = ProfileGameListRepository(application)
     private val cloudRepository = FirebaseProfileBackupRepository()
-    private val auth = FirebaseAuth.getInstance()
+    private val auth: FirebaseAuth? = com.sbro.emucorec.data.FirebaseAvailability.authOrNull()
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         _uiState.value = _uiState.value.copy(
             isSignedIn = firebaseAuth.currentUser != null,
@@ -56,7 +56,7 @@ class MyListsViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<MyListsUiState> = _uiState.asStateFlow()
 
     init {
-        auth.addAuthStateListener(authListener)
+        auth?.addAuthStateListener(authListener)
         refresh()
     }
 
@@ -95,7 +95,7 @@ class MyListsViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
-        auth.removeAuthStateListener(authListener)
+        auth?.removeAuthStateListener(authListener)
         super.onCleared()
     }
 

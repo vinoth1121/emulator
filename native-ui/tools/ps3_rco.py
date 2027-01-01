@@ -228,7 +228,7 @@ def parse_rco_texts(rco: RcoFile) -> dict[int, dict[str, str]]:
 
 
 if __name__ == "__main__":
-    root = Path(r"P:\AndroidStudioProjects\EmuCoreC\native-ui\firmware\dev_flash\dev_flash\vsh\resource")
+    root = Path(__file__).resolve().parents[1] / "firmware" / "dev_flash" / "dev_flash" / "vsh" / "resource"
     ge = parse_ps3_rco((root / "game_ext_plugin.rco").read_bytes(), "game_ext_plugin.rco")
     print(f"game_ext_plugin.rco: {len(ge.images)} images:")
     for im in ge.images:

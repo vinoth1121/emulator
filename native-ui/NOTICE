@@ -20,5 +20,9 @@ Upstream Cores & Third-Party Components:
 - Emulation cores and bundled third-party libraries remain the property of
   their respective copyright holders and remain subject to their original
   licenses and copyright notices preserved inside this repository.
+- ATRAC3 / ATRAC3+ standalone audio decoder (`shell/src/main/cpp/third_party/at3_standalone/`):
+  derived from FFmpeg (Copyright (c) 2010-2013 Maxim Poliakovski and FFmpeg contributors)
+  via PPSSPP compatibility headers, distributed under the GNU Lesser General Public License
+  v2.1 or later (LGPL-2.1-or-later). Source headers retain full upstream notices.
 - Official firmware files, BIOS files, keys, and game assets are not bundled
   or distributed by EmuCore Team.

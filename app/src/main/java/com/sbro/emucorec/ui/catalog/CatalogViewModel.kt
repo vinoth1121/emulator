@@ -16,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class CatalogUiState(
@@ -48,6 +49,7 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
     private val compatibilityRepository = Ps3CompatibilityRepository(application)
     private var refreshJob: Job? = null
     private var loadMoreJob: Job? = null
+    private var requestGeneration = 0L
     private var started = false
 
     private val _uiState = MutableStateFlow(CatalogUiState())
@@ -62,37 +64,40 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onScreenStop() {
+        requestGeneration++
         refreshJob?.cancel()
         loadMoreJob?.cancel()
         started = false
     }
 
     fun updateQuery(query: String) {
-        _uiState.value = _uiState.value.copy(query = query)
+        _uiState.update { it.copy(query = query) }
         scheduleRefresh()
     }
 
     fun updateGenre(genre: String?) {
-        _uiState.value = _uiState.value.copy(selectedGenre = genre)
+        _uiState.update { it.copy(selectedGenre = genre) }
         refresh(showFullscreenLoader = false)
     }
 
     fun updateYear(year: Int?) {
-        _uiState.value = _uiState.value.copy(selectedYear = year)
+        _uiState.update { it.copy(selectedYear = year) }
         refresh(showFullscreenLoader = false)
     }
 
     fun updateMinRating(minRating: Float?) {
-        _uiState.value = _uiState.value.copy(minRating = minRating)
+        _uiState.update { it.copy(minRating = minRating) }
         refresh(showFullscreenLoader = false)
     }
 
     fun clearFilters() {
-        _uiState.value = _uiState.value.copy(
-            selectedGenre = null,
-            selectedYear = null,
-            minRating = null
-        )
+        _uiState.update {
+            it.copy(
+                selectedGenre = null,
+                selectedYear = null,
+                minRating = null
+            )
+        }
         refresh(showFullscreenLoader = false)
     }
 
@@ -106,12 +111,15 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
 
     fun refresh(showFullscreenLoader: Boolean = false) {
         refreshJob?.cancel()
-        val currentState = _uiState.value
-        _uiState.value = currentState.copy(
-            isLoading = showFullscreenLoader,
-            isLoadingMore = false,
-            hasMore = false
-        )
+        loadMoreJob?.cancel()
+        val generation = ++requestGeneration
+        _uiState.update {
+            it.copy(
+                isLoading = showFullscreenLoader,
+                isLoadingMore = false,
+                hasMore = false
+            )
+        }
         refreshJob = viewModelScope.launch(Dispatchers.IO) {
             val snapshot = _uiState.value
             val loaded = runCatching {
@@ -147,21 +155,25 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
                 )
             }.getOrElse { error ->
                 Log.e("CatalogViewModel", "Catalog query failed", error)
+                val current = _uiState.value
                 CatalogQueryResult(
-                    hasCatalog = _uiState.value.hasCatalog,
-                    availableGenres = _uiState.value.availableGenres,
-                    availableYears = _uiState.value.availableYears,
-                    results = _uiState.value.results
+                    hasCatalog = current.hasCatalog,
+                    availableGenres = current.availableGenres,
+                    availableYears = current.availableYears,
+                    results = current.results
                 )
             }
-            _uiState.value = _uiState.value.copy(
-                isLoading = false,
-                hasCatalog = loaded.hasCatalog,
-                hasMore = loaded.hasCatalog && loaded.results.size >= PAGE_SIZE,
-                results = loaded.results,
-                availableGenres = loaded.availableGenres,
-                availableYears = loaded.availableYears
-            )
+            if (generation != requestGeneration) return@launch
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    hasCatalog = loaded.hasCatalog,
+                    hasMore = loaded.hasCatalog && loaded.results.size >= PAGE_SIZE,
+                    results = loaded.results,
+                    availableGenres = loaded.availableGenres,
+                    availableYears = loaded.availableYears
+                )
+            }
         }
     }
 
@@ -170,10 +182,11 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
         if (state.isLoading || state.isLoadingMore || !state.hasCatalog || !state.hasMore) return
         if (lastVisibleIndex < state.results.lastIndex - 8) return
 
+        val generation = requestGeneration
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch(Dispatchers.IO) {
             val snapshot = _uiState.value
-            _uiState.value = snapshot.copy(isLoadingMore = true)
+            _uiState.update { it.copy(isLoadingMore = true) }
             val nextPage = runCatching {
                 val compatibilitySnapshot = compatibilityRepository.getSnapshot()
                 repository.search(
@@ -188,14 +201,16 @@ class CatalogViewModel(application: Application) : AndroidViewModel(application)
                 Log.e("CatalogViewModel", "Catalog pagination failed", error)
                 emptyList()
             }
-            val merged = snapshot.results + nextPage.filterNot { next ->
-                snapshot.results.any { it.igdbId == next.igdbId }
+            if (generation != requestGeneration) return@launch
+            _uiState.update { current ->
+                val seenIds = current.results.mapTo(HashSet(current.results.size + nextPage.size)) { it.igdbId }
+                val merged = current.results + nextPage.filter { seenIds.add(it.igdbId) }
+                current.copy(
+                    isLoadingMore = false,
+                    results = merged,
+                    hasMore = nextPage.size >= PAGE_SIZE
+                )
             }
-            _uiState.value = _uiState.value.copy(
-                isLoadingMore = false,
-                results = merged,
-                hasMore = nextPage.size >= PAGE_SIZE
-            )
         }
     }
 

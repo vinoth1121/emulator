@@ -265,29 +265,57 @@ object UrlImageDiskCache {
     }
 
     fun downloadToCache(context: Context, url: String): File? {
-        return runCatching {
-            val cacheDir = getCacheDir(context)
-            val key = hashKey(url)
-            val tempFile = File(cacheDir, "$key.tmp")
-            val targetFile = File(cacheDir, key)
-
-            val conn = URL(url).openConnection()
-            conn.connectTimeout = 10000
-            conn.readTimeout = 10000
-            conn.getInputStream().use { input ->
+        val cacheDir = getCacheDir(context)
+        val key = hashKey(url)
+        val tempFile = File(cacheDir, "$key.tmp")
+        val targetFile = File(cacheDir, key)
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 10000
+                readTimeout = 10000
+                instanceFollowRedirects = true
+            }
+            if (conn.responseCode !in 200..299) {
+                tempFile.delete()
+                return null
+            }
+            conn.inputStream.use { input ->
                 tempFile.outputStream().use { output ->
                     input.copyTo(output)
                 }
             }
             if (tempFile.exists() && tempFile.length() > 0) {
                 if (targetFile.exists()) targetFile.delete()
-                tempFile.renameTo(targetFile)
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.delete()
+                    return null
+                }
+                trimCacheIfNeeded(cacheDir)
                 targetFile
             } else {
                 tempFile.delete()
                 null
             }
-        }.getOrNull()
+        } catch (_: Exception) {
+            tempFile.delete()
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun trimCacheIfNeeded(cacheDir: File, maxBytes: Long = 128L * 1024L * 1024L) {
+        runCatching {
+            val files = cacheDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
+            var total = files.sumOf { it.length() }
+            if (total <= maxBytes) return
+            files.sortedBy { it.lastModified() }.forEach { file ->
+                if (total <= maxBytes) return
+                val len = file.length()
+                if (file.delete()) total -= len
+            }
+        }
     }
 
     fun getCacheSizeBytes(context: Context): Long {

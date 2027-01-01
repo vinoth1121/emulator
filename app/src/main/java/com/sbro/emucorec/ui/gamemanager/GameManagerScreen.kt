@@ -139,8 +139,7 @@ fun GameManagerScreen(
     val resumeTitleId by rememberUpdatedState(initialTitleId ?: uiState.selectedTitleId)
     val topInset = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     val tvUi = LocalTvUiEnvironment.current.enabled
-    val touch = touchSettingsShown()
-    val tabs = remember(touch) { GameManagerTab.entries.filter { touch || it != GameManagerTab.Controls } }
+    val tabs = remember { GameManagerTab.entries.toList() }
     val tabbed = rememberTabbedScreen(tabs, GameManagerTab.General)
     remember(tabbed, tabs) { tabbed.tabs.update(tabs) }
 

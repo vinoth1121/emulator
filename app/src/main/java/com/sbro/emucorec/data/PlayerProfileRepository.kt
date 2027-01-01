@@ -134,24 +134,30 @@ class PlayerProfileRepository(context: Context) {
     private val appContext = context.applicationContext
     /** Accounts whose name was typed in by the player on this device. */
     private val chosenNames = appContext.getSharedPreferences("player_chosen_names", Context.MODE_PRIVATE)
-    private val auth = FirebaseAuth.getInstance()
-    private val firestore = FirebaseFirestore.getInstance()
+    private val auth: FirebaseAuth? = FirebaseAvailability.authOrNull()
+    private val firestore: FirebaseFirestore? = FirebaseAvailability.firestoreOrNull()
     private val catalogRepository = Ps3CatalogRepository(appContext)
     private val coverUrlCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun observeAuthState(): Flow<PlayerAccount?> = callbackFlow {
-        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            trySend(firebaseAuth.currentUser?.toPlayerAccount())
+        val firebaseAuth = auth
+        if (firebaseAuth == null) {
+            trySend(null)
+            close()
+            return@callbackFlow
         }
-        auth.addAuthStateListener(listener)
-        trySend(auth.currentUser?.toPlayerAccount())
-        awaitClose { auth.removeAuthStateListener(listener) }
+        val listener = FirebaseAuth.AuthStateListener { stateAuth ->
+            trySend(stateAuth.currentUser?.toPlayerAccount())
+        }
+        firebaseAuth.addAuthStateListener(listener)
+        trySend(firebaseAuth.currentUser?.toPlayerAccount())
+        awaitClose { firebaseAuth.removeAuthStateListener(listener) }
     }
 
-    fun hasSignedInUser(): Boolean = auth.currentUser != null
+    fun hasSignedInUser(): Boolean = auth?.currentUser != null
 
     suspend fun ensureCurrentUserProfile() {
-        auth.currentUser?.let { user ->
+        auth?.currentUser?.let { user ->
             ensureUserProfile(
                 uid = user.uid,
                 email = user.email,
@@ -162,7 +168,13 @@ class PlayerProfileRepository(context: Context) {
     }
 
     fun observeProfile(uid: String): Flow<PlayerProfile?> = callbackFlow {
-        val registration = firestore.collection(USERS_COLLECTION)
+        val db = firestore
+        if (db == null) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
+        val registration = db.collection(USERS_COLLECTION)
             .document(uid)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
@@ -178,10 +190,11 @@ class PlayerProfileRepository(context: Context) {
         cursor: DocumentSnapshot? = null,
         rankOffset: Int = 0
     ): PlayerLeaderboardPage {
+        val db = firestore ?: return PlayerLeaderboardPage(emptyList(), cursor, hasMore = false)
         if (rankOffset >= LEADERBOARD_MAX_ENTRIES) {
             return PlayerLeaderboardPage(emptyList(), cursor, hasMore = false)
         }
-        var query: Query = firestore.collection(LEADERBOARD_COLLECTION)
+        var query: Query = db.collection(LEADERBOARD_COLLECTION)
             .orderBy(FIELD_TOTAL_PLAY_TIME_MS, Query.Direction.DESCENDING)
             .limit(LEADERBOARD_PAGE_SIZE)
         cursor?.let { query = query.startAfter(it) }
@@ -201,9 +214,10 @@ class PlayerProfileRepository(context: Context) {
     }
 
     suspend fun searchPlayers(rawQuery: String): List<PlayerLeaderboardEntry> {
+        val db = firestore ?: return emptyList()
         val trimmed = rawQuery.trim()
         if (trimmed.length < MIN_PLAYER_SEARCH_LENGTH) return emptyList()
-        val collection = firestore.collection(LEADERBOARD_COLLECTION)
+        val collection = db.collection(LEADERBOARD_COLLECTION)
         if (trimmed.startsWith(PLAYER_TAG_PREFIX, ignoreCase = true)) {
             return collection
                 .whereEqualTo(FIELD_PLAYER_TAG, trimmed.uppercase(Locale.ROOT))
@@ -227,7 +241,8 @@ class PlayerProfileRepository(context: Context) {
     }
 
     suspend fun loadRankInsights(totalPlayTimeMs: Long): PlayerRankInsights {
-        val collection = firestore.collection(LEADERBOARD_COLLECTION)
+        val db = firestore ?: error("Firebase is not configured in this build")
+        val collection = db.collection(LEADERBOARD_COLLECTION)
         val ahead = collection
             .whereGreaterThan(FIELD_TOTAL_PLAY_TIME_MS, totalPlayTimeMs)
             .count()
@@ -243,13 +258,14 @@ class PlayerProfileRepository(context: Context) {
     }
 
     suspend fun loadPublicProfile(uid: String): PublicPlayerProfilePage {
-        val profileDocument = firestore.collection(PUBLIC_PROFILES_COLLECTION).document(uid).get().await()
+        val db = firestore ?: return PublicPlayerProfilePage(null, null, false)
+        val profileDocument = db.collection(PUBLIC_PROFILES_COLLECTION).document(uid).get().await()
         if (!profileDocument.exists()) return PublicPlayerProfilePage(null, null, false)
         val gamesPage = loadPublicGamesPage(uid = uid, cursor = null)
         val gamesByKey = gamesPage.games.associateByTo(LinkedHashMap()) { it.gameKey }
         profileDocument.stringList(FIELD_FAVORITE_GAME_KEYS).forEach { gameKey ->
             if (gameKey !in gamesByKey) {
-                firestore.collection(PUBLIC_PROFILES_COLLECTION)
+                db.collection(PUBLIC_PROFILES_COLLECTION)
                     .document(uid)
                     .collection(PUBLIC_GAMES_COLLECTION)
                     .document(gameKey)
@@ -268,11 +284,12 @@ class PlayerProfileRepository(context: Context) {
     }
 
     suspend fun loadPublicProfileSummaries(uids: List<String>): Map<String, PlayerProfile> {
+        val db = firestore ?: return emptyMap()
         val uniqueUids = uids.filter { it.isNotBlank() }.distinct().take(50)
         if (uniqueUids.isEmpty()) return emptyMap()
         return buildMap {
             uniqueUids.chunked(10).forEach { chunk ->
-                firestore.collection(PUBLIC_PROFILES_COLLECTION)
+                db.collection(PUBLIC_PROFILES_COLLECTION)
                     .whereIn(FieldPath.documentId(), chunk)
                     .get().await().documents
                     .forEach { document -> document.toPublicPlayerProfile(emptyList())?.let { put(it.uid, it) } }
@@ -284,7 +301,8 @@ class PlayerProfileRepository(context: Context) {
         uid: String,
         cursor: DocumentSnapshot?
     ): PublicGamesPage {
-        var query: Query = firestore.collection(PUBLIC_PROFILES_COLLECTION)
+        val db = firestore ?: return PublicGamesPage(emptyList(), cursor, hasMore = false)
+        var query: Query = db.collection(PUBLIC_PROFILES_COLLECTION)
             .document(uid)
             .collection(PUBLIC_GAMES_COLLECTION)
             .orderBy(GAME_TOTAL_MS, Query.Direction.DESCENDING)
@@ -299,8 +317,9 @@ class PlayerProfileRepository(context: Context) {
     }
 
     suspend fun loadPlayerActivity(limit: Long = ACTIVITY_HISTORY_DAYS): List<PlayerActivityDay> {
-        val uid = auth.currentUser?.uid ?: return emptyList()
-        return firestore.collection(USERS_COLLECTION)
+        val uid = auth?.currentUser?.uid ?: return emptyList()
+        val db = firestore ?: return emptyList()
+        return db.collection(USERS_COLLECTION)
             .document(uid)
             .collection(ACTIVITY_COLLECTION)
             .orderBy(FieldPath.documentId(), Query.Direction.DESCENDING)
@@ -320,7 +339,8 @@ class PlayerProfileRepository(context: Context) {
     }
 
     suspend fun updateProProfile(profileAccent: String, favoriteGameKeys: List<String>) {
-        val user = auth.currentUser ?: return
+        val user = auth?.currentUser ?: return
+        val db = firestore ?: return
         val accent = profileAccent.takeIf { it in PROFILE_ACCENTS } ?: DEFAULT_PROFILE_ACCENT
         val favorites = favoriteGameKeys.distinct().take(MAX_FAVORITE_GAMES)
         val profilePatch = mapOf(
@@ -334,58 +354,63 @@ class PlayerProfileRepository(context: Context) {
             FIELD_PROFILE_ACCENT to accent,
             FIELD_UPDATED_AT to FieldValue.serverTimestamp()
         )
-        firestore.runBatch { batch ->
-            batch.set(firestore.collection(USERS_COLLECTION).document(user.uid), profilePatch, SetOptions.merge())
-            batch.set(firestore.collection(PUBLIC_PROFILES_COLLECTION).document(user.uid), profilePatch, SetOptions.merge())
-            batch.set(firestore.collection(LEADERBOARD_COLLECTION).document(user.uid), leaderboardPatch, SetOptions.merge())
+        db.runBatch { batch ->
+            batch.set(db.collection(USERS_COLLECTION).document(user.uid), profilePatch, SetOptions.merge())
+            batch.set(db.collection(PUBLIC_PROFILES_COLLECTION).document(user.uid), profilePatch, SetOptions.merge())
+            batch.set(db.collection(LEADERBOARD_COLLECTION).document(user.uid), leaderboardPatch, SetOptions.merge())
         }.await()
     }
 
     suspend fun updateProMembership(enabled: Boolean) {
-        val uid = auth.currentUser?.uid ?: return
+        val uid = auth?.currentUser?.uid ?: return
+        val db = firestore ?: return
         val patch = mapOf(
             FIELD_PROFILE_SCHEMA_VERSION to PROFILE_SCHEMA_VERSION,
             FIELD_PRO_MEMBER to enabled,
             FIELD_UPDATED_AT to FieldValue.serverTimestamp()
         )
-        firestore.runBatch { batch ->
-            batch.set(firestore.collection(PUBLIC_PROFILES_COLLECTION).document(uid), patch, SetOptions.merge())
-            batch.set(firestore.collection(LEADERBOARD_COLLECTION).document(uid), patch, SetOptions.merge())
+        db.runBatch { batch ->
+            batch.set(db.collection(PUBLIC_PROFILES_COLLECTION).document(uid), patch, SetOptions.merge())
+            batch.set(db.collection(LEADERBOARD_COLLECTION).document(uid), patch, SetOptions.merge())
         }.await()
     }
 
     suspend fun updateAchievementSummary(achievementCount: Int, achievementPoints: Int) {
-        val uid = auth.currentUser?.uid ?: return
+        val uid = auth?.currentUser?.uid ?: return
+        val db = firestore ?: return
         val patch = mapOf(
             FIELD_ACHIEVEMENT_COUNT to achievementCount.coerceAtLeast(0),
             FIELD_ACHIEVEMENT_POINTS to achievementPoints.coerceAtLeast(0),
             FIELD_UPDATED_AT to FieldValue.serverTimestamp()
         )
-        firestore.runBatch { batch ->
-            batch.set(firestore.collection(USERS_COLLECTION).document(uid), patch, SetOptions.merge())
-            batch.set(firestore.collection(PUBLIC_PROFILES_COLLECTION).document(uid), patch, SetOptions.merge())
+        db.runBatch { batch ->
+            batch.set(db.collection(USERS_COLLECTION).document(uid), patch, SetOptions.merge())
+            batch.set(db.collection(PUBLIC_PROFILES_COLLECTION).document(uid), patch, SetOptions.merge())
         }.await()
     }
 
     suspend fun signIn(email: String, password: String) {
-        auth.signInWithEmailAndPassword(email.trim(), password).await()
-        auth.currentUser?.let { user ->
+        val firebaseAuth = auth ?: error("Firebase is not configured in this build")
+        firebaseAuth.signInWithEmailAndPassword(email.trim(), password).await()
+        firebaseAuth.currentUser?.let { user ->
             ensureUserProfile(user.uid, user.email, user.playerName(), user.bestPhotoUrl())
         }
     }
 
     suspend fun signInWithGoogle(activity: Activity) {
+        val firebaseAuth = auth ?: error("Firebase is not configured in this build")
         val provider = OAuthProvider.newBuilder(GoogleAuthProvider.PROVIDER_ID)
             .addCustomParameter("prompt", "select_account")
             .build()
-        val result = (auth.pendingAuthResult ?: auth.startActivityForSignInWithProvider(activity, provider)).await()
+        val result = (firebaseAuth.pendingAuthResult ?: firebaseAuth.startActivityForSignInWithProvider(activity, provider)).await()
         result.user?.let { user ->
             ensureUserProfile(user.uid, user.email, user.playerName(), user.bestPhotoUrl())
         }
     }
 
     suspend fun createAccount(email: String, password: String, displayName: String) {
-        val result = auth.createUserWithEmailAndPassword(email.trim(), password).await()
+        val firebaseAuth = auth ?: error("Firebase is not configured in this build")
+        val result = firebaseAuth.createUserWithEmailAndPassword(email.trim(), password).await()
         val user = result.user ?: return
         val cleanName = displayName.cleanDisplayName(user.email)
         if (displayName.isNotBlank()) chosenNames.edit().putBoolean(user.uid, true).apply()
@@ -398,11 +423,13 @@ class PlayerProfileRepository(context: Context) {
     }
 
     suspend fun sendPasswordReset(email: String) {
-        auth.sendPasswordResetEmail(email.trim()).await()
+        val firebaseAuth = auth ?: error("Firebase is not configured in this build")
+        firebaseAuth.sendPasswordResetEmail(email.trim()).await()
     }
 
     suspend fun updateDisplayName(displayName: String) {
-        val user = auth.currentUser ?: return
+        val user = auth?.currentUser ?: return
+        val db = firestore ?: return
         val cleanName = displayName.cleanDisplayName(user.email)
         if (displayName.isNotBlank()) chosenNames.edit().putBoolean(user.uid, true).apply()
         user.updateProfile(
@@ -416,19 +443,20 @@ class PlayerProfileRepository(context: Context) {
             FIELD_SEARCH_NAME to normalizeSearchName(cleanName),
             FIELD_UPDATED_AT to FieldValue.serverTimestamp()
         )
-        firestore.runBatch { batch ->
-            batch.set(firestore.collection(USERS_COLLECTION).document(user.uid), userPatch, SetOptions.merge())
-            batch.set(firestore.collection(PUBLIC_PROFILES_COLLECTION).document(user.uid), userPatch, SetOptions.merge())
-            batch.set(firestore.collection(LEADERBOARD_COLLECTION).document(user.uid), userPatch, SetOptions.merge())
+        db.runBatch { batch ->
+            batch.set(db.collection(USERS_COLLECTION).document(user.uid), userPatch, SetOptions.merge())
+            batch.set(db.collection(PUBLIC_PROFILES_COLLECTION).document(user.uid), userPatch, SetOptions.merge())
+            batch.set(db.collection(LEADERBOARD_COLLECTION).document(user.uid), userPatch, SetOptions.merge())
         }.await()
     }
 
     fun signOut() {
-        auth.signOut()
+        auth?.signOut()
     }
 
     suspend fun recordPlayTimeBatch(entries: List<PlayerPlayTimeDelta>) {
-        val user = auth.currentUser ?: return
+        val user = auth?.currentUser ?: return
+        val db = firestore ?: return
         val validEntries = entries
             .filter { entry ->
                 entry.titleId.isNotBlank() && entry.durationMs > 0L
@@ -449,15 +477,15 @@ class PlayerProfileRepository(context: Context) {
         val photoURL = user.bestPhotoUrl().orEmpty()
         val searchName = normalizeSearchName(cleanName)
         val playerTag = buildPlayerTag(user.uid)
-        val userRef = firestore.collection(USERS_COLLECTION).document(user.uid)
-        val publicProfileRef = firestore.collection(PUBLIC_PROFILES_COLLECTION).document(user.uid)
-        val leaderboardRef = firestore.collection(LEADERBOARD_COLLECTION).document(user.uid)
+        val userRef = db.collection(USERS_COLLECTION).document(user.uid)
+        val publicProfileRef = db.collection(PUBLIC_PROFILES_COLLECTION).document(user.uid)
+        val leaderboardRef = db.collection(LEADERBOARD_COLLECTION).document(user.uid)
         val activityGroups = validEntries.groupBy { (_, entry) -> activityDayKey(entry.lastPlayedAtMs) }
         val activityRefs = activityGroups.mapValues { (day, _) ->
             userRef.collection(ACTIVITY_COLLECTION).document(day)
         }
 
-        firestore.runTransaction { transaction ->
+        db.runTransaction { transaction ->
             val snapshot = transaction.get(userRef)
             val activitySnapshots = activityRefs.mapValues { (_, reference) -> transaction.get(reference) }
             val existingGames = snapshot.getGamesMap().toMutableMap()
@@ -576,10 +604,11 @@ class PlayerProfileRepository(context: Context) {
     }
 
     private suspend fun ensureUserProfile(uid: String, email: String?, displayName: String, photoURL: String?) {
-        val userRef = firestore.collection(USERS_COLLECTION).document(uid)
-        val publicProfileRef = firestore.collection(PUBLIC_PROFILES_COLLECTION).document(uid)
-        val leaderboardRef = firestore.collection(LEADERBOARD_COLLECTION).document(uid)
-        firestore.runTransaction { transaction ->
+        val db = firestore ?: return
+        val userRef = db.collection(USERS_COLLECTION).document(uid)
+        val publicProfileRef = db.collection(PUBLIC_PROFILES_COLLECTION).document(uid)
+        val leaderboardRef = db.collection(LEADERBOARD_COLLECTION).document(uid)
+        db.runTransaction { transaction ->
             val snapshot = transaction.get(userRef)
             val existingGames = snapshot.getGamesMap()
             val totalPlayTimeMs = snapshot.getLong(FIELD_TOTAL_PLAY_TIME_MS) ?: 0L
@@ -694,7 +723,8 @@ class PlayerProfileRepository(context: Context) {
      * list is trimmed to [MAX_RECENT_SESSIONS] by the next play-time flush.
      */
     suspend fun recordRecentSession(session: PlayTimeSession) {
-        val user = auth.currentUser ?: return
+        val user = auth?.currentUser ?: return
+        val db = firestore ?: return
         val endedAt = session.endedAt ?: return
         if (session.durationMs <= 0L || session.titleId.isBlank()) return
         val entry = buildMap<String, Any> {
@@ -706,7 +736,7 @@ class PlayerProfileRepository(context: Context) {
             put(SESSION_ENDED_AT, endedAt)
             put(SESSION_DURATION_MS, session.durationMs)
         }
-        firestore.collection(USERS_COLLECTION).document(user.uid)
+        db.collection(USERS_COLLECTION).document(user.uid)
             .set(
                 mapOf(FIELD_UID to user.uid, FIELD_RECENT_SESSIONS to FieldValue.arrayUnion(entry)),
                 SetOptions.merge()

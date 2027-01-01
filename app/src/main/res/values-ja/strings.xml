@@ -1657,6 +1657,16 @@
     <string name="core_update_reset_kept">PS3のファームウェア、ゲームフォルダー、操作設定、セーブデータ、カバーはそのまま残ります。</string>
     <string name="core_update_reset_action">設定をリセット</string>
     <string name="core_update_reset_keep">今の設定のまま使う</string>
+    <string name="crash_report_title">前回のゲームセッションが予期せず終了しました</string>
+    <string name="crash_report_body">%1$s が停止しました（%2$s）。原因調査のためレポートを共有できます。</string>
+    <string name="crash_report_reason_native_fatal">エミュレータコアの致命的エラー</string>
+    <string name="crash_report_reason_app_crash">アプリのクラッシュ</string>
+    <string name="crash_report_reason_low_memory">メモリ不足</string>
+    <string name="crash_report_reason_native_signal">ネイティブクラッシュシグナル</string>
+    <string name="crash_report_reason_anr">アプリの応答なし</string>
+    <string name="crash_report_reason_unknown">プロセスの予期しない終了</string>
+    <string name="crash_report_share">レポートを共有</string>
+    <string name="crash_report_dismiss">閉じる</string>
     <string name="core_update_reset_done">設定をリセットしました</string>
     <string name="core_label_fighting_games">格闘ゲーム</string>
     <string name="core_label_shooter_games">シューティングゲーム</string>

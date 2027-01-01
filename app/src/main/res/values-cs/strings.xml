@@ -1661,6 +1661,16 @@
     <string name="core_update_reset_kept">Firmware PS3, složky s hrami, ovládání, uložené hry a obaly zůstanou.</string>
     <string name="core_update_reset_action">Obnovit výchozí nastavení</string>
     <string name="core_update_reset_keep">Ponechat současné nastavení</string>
+    <string name="crash_report_title">Poslední herní relace skončila neočekávaně</string>
+    <string name="crash_report_body">Hra %1$s se zastavila (%2$s). Sdílejte hlášení pro snazší zjištění příčiny.</string>
+    <string name="crash_report_reason_native_fatal">Závažná chyba jádra emulátoru</string>
+    <string name="crash_report_reason_app_crash">Pád aplikace</string>
+    <string name="crash_report_reason_low_memory">Nedostatek paměti</string>
+    <string name="crash_report_reason_native_signal">Nativní signál pádu</string>
+    <string name="crash_report_reason_anr">Aplikace přestala odpovídat</string>
+    <string name="crash_report_reason_unknown">Neočekávané ukončení procesu</string>
+    <string name="crash_report_share">Sdílet hlášení</string>
+    <string name="crash_report_dismiss">Zavřít</string>
     <string name="core_update_reset_done">Nastavení obnoveno na výchozí</string>
     <string name="core_label_fighting_games">Bojové hry</string>
     <string name="core_label_shooter_games">Střílečky</string>

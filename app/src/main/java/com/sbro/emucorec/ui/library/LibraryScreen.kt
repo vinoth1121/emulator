@@ -54,7 +54,9 @@ import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Warning
 import com.sbro.emucorec.ui.common.AppAlertDialog as AlertDialog
 import com.sbro.emucorec.ui.theme.style.Button
 import com.sbro.emucorec.ui.theme.style.DropdownMenu
@@ -90,6 +92,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sbro.emucorec.R
+import com.sbro.emucorec.core.CrashReportSummary
+import com.sbro.emucorec.core.UnexpectedExitKind
 import com.sbro.emucorec.data.LibraryLayoutPreferences
 import com.sbro.emucorec.data.Ps3CatalogRepository
 import com.sbro.emucorec.ui.common.EmptyStateCard
@@ -116,6 +120,77 @@ import com.sbro.emucorec.ui.common.FadingLazyColumn
 internal enum class LibraryLayoutMode {
     LIST,
     GRID
+}
+
+@Composable
+private fun CrashReportBanner(
+    report: CrashReportSummary,
+    reasonLabel: String,
+    onShare: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = neonShape(18.dp),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(CardContentPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                    text = stringResource(R.string.crash_report_title),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+            val displayGame = report.gameTitle.ifBlank { report.titleId.ifBlank { "—" } }
+            Text(
+                text = stringResource(R.string.crash_report_body, displayGame, reasonLabel),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            if (report.detail.isNotBlank()) {
+                Text(
+                    text = report.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        text = stringResource(R.string.crash_report_dismiss),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+                Button(onClick = onShare) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                    Text(text = stringResource(R.string.crash_report_share))
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -392,6 +467,27 @@ fun LibraryScreen(
                     )
                 }
             }
+
+        uiState.crashReport?.let { report ->
+            item(key = "crash-report-banner") {
+                val reasonLabel = stringResource(
+                    when (report.kind) {
+                        UnexpectedExitKind.NativeFatal -> R.string.crash_report_reason_native_fatal
+                        UnexpectedExitKind.AppCrash -> R.string.crash_report_reason_app_crash
+                        UnexpectedExitKind.LowMemory -> R.string.crash_report_reason_low_memory
+                        UnexpectedExitKind.NativeSignal -> R.string.crash_report_reason_native_signal
+                        UnexpectedExitKind.Anr -> R.string.crash_report_reason_anr
+                        UnexpectedExitKind.Unknown -> R.string.crash_report_reason_unknown
+                    }
+                )
+                CrashReportBanner(
+                    report = report,
+                    reasonLabel = reasonLabel,
+                    onShare = { viewModel.shareCrashReport(context) },
+                    onDismiss = viewModel::dismissCrashReport,
+                )
+            }
+        }
 
         if (searchExpanded) {
             item {

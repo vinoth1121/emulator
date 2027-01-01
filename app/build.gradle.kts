@@ -35,8 +35,23 @@ val androidSdkRoot: String = run {
         .takeIf(File::exists)?.inputStream()?.use(local::load)
     local.getProperty("sdk.dir")
         ?: System.getenv("ANDROID_HOME")
+        ?: System.getenv("ANDROID_SDK_ROOT")
         ?: error("Android SDK not found. Set sdk.dir in local.properties or \$ANDROID_HOME.")
 }
+
+val hostOs = org.gradle.internal.os.OperatingSystem.current()
+val ndkHostTag = when {
+    hostOs.isWindows -> "windows-x86_64"
+    hostOs.isMacOsX -> "darwin-x86_64"
+    else -> "linux-x86_64"
+}
+val skipCoreBuild = providers.gradleProperty("skipCoreBuild")
+    .map { it.equals("true", ignoreCase = true) }
+    .getOrElse(false)
+val coreLto = (providers.gradleProperty("emucorecLto").orNull
+    ?: System.getenv("EMUCOREC_LTO")
+    ?: "ON")
+    .let { if (it.equals("OFF", ignoreCase = true) || it == "0") "OFF" else "ON" }
 
 // NDK 29 (clang 21): upstream RPCS3's stated compiler floor is clang-19, and
 // clang 19.0.1 mis-analyses fmt::throw_exception (see android/configure.sh).
@@ -45,10 +60,8 @@ val cmakeVersion = "3.30.5"
 
 val ndkDir    = "$androidSdkRoot/ndk/$ndkVersion"
 val cmakeDir  = "$androidSdkRoot/cmake/$cmakeVersion/bin"
-val cmakeExe  = if (org.gradle.internal.os.OperatingSystem.current().isWindows)
-                    "$cmakeDir/cmake.exe" else "$cmakeDir/cmake"
-val ninjaExe  = if (org.gradle.internal.os.OperatingSystem.current().isWindows)
-                    "$cmakeDir/ninja.exe" else "$cmakeDir/ninja"
+val cmakeExe  = if (hostOs.isWindows) "$cmakeDir/cmake.exe" else "$cmakeDir/cmake"
+val ninjaExe  = if (hostOs.isWindows) "$cmakeDir/ninja.exe" else "$cmakeDir/ninja"
 
 val localBuildProperties = Properties().apply {
     rootProject.layout.projectDirectory.file("local.properties").asFile
@@ -119,8 +132,17 @@ val buildFfmpeg by tasks.registering(Exec::class) {
     description = "Build FFmpeg 8.1.1 for Android (aarch64)"
     group = "build"
     workingDir = rootProject.layout.projectDirectory.asFile
-    commandLine("C:/Program Files/Git/bin/bash.exe", "android/build-ffmpeg.sh")
+    environment("NDK_DIR", ndkDir)
+    environment("FFMPEG_ASM", if (ffmpegAsmMode == "asm") "1" else "0")
+    commandLine(
+        if (hostOs.isWindows) "C:/Program Files/Git/bin/bash.exe" else "bash",
+        "android/build-ffmpeg.sh",
+    )
     onlyIf {
+        if (skipCoreBuild) {
+            logger.lifecycle("skipCoreBuild=true; skipping FFmpeg build.")
+            return@onlyIf false
+        }
         val lib = File(ffmpegOutDir, "lib/libavcodec.a")
         val modeFile = File(ffmpegOutDir, "ffmpeg-mode.txt")
         val builtMode = if (modeFile.exists()) modeFile.readText().trim() else ""
@@ -152,6 +174,10 @@ val configureEmuCorecCore by tasks.registering(Exec::class) {
     // Skip entirely when the core sources are not present: the app then builds
     // with whatever libemucorec-core.so is already staged in jniLibs.
     onlyIf {
+        if (skipCoreBuild) {
+            logger.lifecycle("skipCoreBuild=true; using staged jniLibs core.")
+            return@onlyIf false
+        }
         val glueCmake = File(repoRoot, "android/CMakeLists.txt")
         val coreCmake = File(coreRoot, "CMakeLists.txt")
         if (!glueCmake.exists() || !coreCmake.exists()) {
@@ -169,8 +195,8 @@ val configureEmuCorecCore by tasks.registering(Exec::class) {
             logger.lifecycle("Core debug tools: $coreDebugTools; reconfiguring.")
             return@onlyIf true
         }
-        if (!cacheText.contains("USE_LTO:BOOL=ON")) {
-            logger.lifecycle("Core tree at $buildDir2 was configured without LTO; reconfiguring.")
+        if (!cacheText.contains("USE_LTO:BOOL=$coreLto")) {
+            logger.lifecycle("Core LTO: $coreLto; reconfiguring.")
             return@onlyIf true
         }
         false
@@ -178,19 +204,31 @@ val configureEmuCorecCore by tasks.registering(Exec::class) {
 
     doFirst { buildDir2.mkdirs() }
 
-    // The environment is fixed inside android/configure-core.cmd: Gradle's Exec
-    // environment does not survive into cmake's nested FetchContent processes,
-    // where `git submodule update` needs the Git for Windows bin dirs.
     workingDir = buildDir2
-    val configureArgs = mutableListOf(
-        "cmd", "/c",
-        "$repoRoot/android/configure-core.cmd",
-        cmakeExe,
-        ninjaExe,
-        ndkDir,
-        buildDir2.absolutePath
-    )
+    val configureArgs = if (hostOs.isWindows) {
+        // The environment is fixed inside android/configure-core.cmd: Gradle's Exec
+        // environment does not survive into cmake's nested FetchContent processes,
+        // where `git submodule update` needs the Git for Windows bin dirs.
+        mutableListOf(
+            "cmd", "/c",
+            "$repoRoot/android/configure-core.cmd",
+            cmakeExe,
+            ninjaExe,
+            ndkDir,
+            buildDir2.absolutePath,
+        )
+    } else {
+        environment("ANDROID_HOME", androidSdkRoot)
+        environment("NDK_DIR", ndkDir)
+        environment("CMAKE_BIN", cmakeExe)
+        environment("NINJA_BIN", ninjaExe)
+        environment("BUILD_DIR", buildDir2.absolutePath)
+        environment("EMUCOREC_LTO", coreLto)
+        environment("ECC_DEBUG_TOOLS", coreDebugTools)
+        mutableListOf("bash", "$repoRoot/android/configure.sh")
+    }
     configureArgs += "-DECC_DEBUG_TOOLS:BOOL=$coreDebugTools"
+    configureArgs += "-DUSE_LTO:BOOL=$coreLto"
     discordSdkDirectory?.let { configureArgs += "-DDISCORD_SDK_DIR=${it.invariantSeparatorsPath}" }
     commandLine(configureArgs)
 }
@@ -200,8 +238,22 @@ val buildEmuCorecCore by tasks.registering(Exec::class) {
     group = "build"
     dependsOn(configureEmuCorecCore)
 
-    val mingwBin = "${System.getenv("LOCALAPPDATA")?.replace("\\", "/")}/mingw/mingw64/bin"
-    environment("PATH", "$mingwBin;${System.getenv("PATH")}")
+    onlyIf {
+        if (skipCoreBuild) {
+            logger.lifecycle("skipCoreBuild=true; skipping core compilation.")
+            return@onlyIf false
+        }
+        val ready = File(buildDir2, "build.ninja").exists()
+        if (!ready) {
+            logger.warn("build.ninja missing at ${buildDir2.absolutePath}; using staged jniLibs core.")
+        }
+        ready
+    }
+
+    if (hostOs.isWindows) {
+        val mingwBin = "${System.getenv("LOCALAPPDATA")?.replace("\\", "/")}/mingw/mingw64/bin"
+        environment("PATH", "$mingwBin;${System.getenv("PATH")}")
+    }
 
     workingDir = buildDir2
     val ninjaTargets = mutableListOf("-C", buildDir2.absolutePath, "emucorec-core")
@@ -220,8 +272,8 @@ val buildEmuCorecCore by tasks.registering(Exec::class) {
         }
         // Strip like the official builds, shrinking the unstripped artifact with
         // static LLVM to the release size.
-        val stripExe = "$ndkDir/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip"
-            .let { if (org.gradle.internal.os.OperatingSystem.current().isWindows) "$it.exe" else it }
+        val stripExe = "$ndkDir/toolchains/llvm/prebuilt/$ndkHostTag/bin/llvm-strip"
+            .let { if (hostOs.isWindows) "$it.exe" else it }
         val stripped = File(buildDir2, "libemucorec-core-stripped.so")
         val strip = ProcessBuilder(stripExe, "-o", stripped.absolutePath, builtSo.absolutePath)
             .redirectErrorStream(true)
@@ -277,6 +329,31 @@ android {
         }
     }
 
+    val releaseStoreFile = System.getenv("RELEASE_KEYSTORE_FILE")
+        ?: localBuildProperties.getProperty("emucorec.release.storeFile")
+    val releaseStorePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
+        ?: localBuildProperties.getProperty("emucorec.release.storePassword")
+    val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")
+        ?: localBuildProperties.getProperty("emucorec.release.keyAlias")
+    val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+        ?: localBuildProperties.getProperty("emucorec.release.keyPassword")
+    val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
+        File(releaseStoreFile).isFile &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = File(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isJniDebuggable = true
@@ -285,6 +362,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             isJniDebuggable = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

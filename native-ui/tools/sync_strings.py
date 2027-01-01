@@ -11,7 +11,7 @@ Chinese is Simplified throughout. Android XML apostrophes/quotes are escaped pro
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-RES = Path(r"P:\AndroidStudioProjects\EmuCoreC\app\src\main\res")
+RES = Path(__file__).resolve().parents[2] / "app" / "src" / "main" / "res"
 
 KEYS = [
     "nav_ps3_mode",

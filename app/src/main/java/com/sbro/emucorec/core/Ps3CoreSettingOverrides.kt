@@ -91,9 +91,16 @@ object Ps3CoreSettingOverrides {
         "Video@@Performance Overlay@@Font" to "\"SCE-PS3-RD-B-LATIN.TTF\"",
         // Near-opaque overlay text for readability.
         "Video@@Performance Overlay@@Opacity (%)" to "97",
+        // On Android, exiting when the guest process finishes closes the entire app session.
+        "Miscellaneous@@Exit RPCS3 when process finishes" to "false",
+    )
+
+    private val FORCED_OFF_ANDROID_PATHS = setOf(
+        "Miscellaneous@@Exit RPCS3 when process finishes",
     )
 
     fun recordGlobal(context: Context, path: String, encodedValue: String) {
+        if (path in FORCED_OFF_ANDROID_PATHS) return
         val prefs = prefs(context)
         val global = read(prefs.getString(KEY_GLOBAL, null)).toMutableMap()
         val baseline = read(prefs.getString(KEY_BASELINE, null)).toMutableMap()
@@ -112,6 +119,7 @@ object Ps3CoreSettingOverrides {
         encodedValue: String,
         previousEncodedValue: String,
     ) {
+        if (path in FORCED_OFF_ANDROID_PATHS) return
         val id = normalizedTitleId(titleId) ?: return
         val prefs = prefs(context)
         val baseline = read(prefs.getString(KEY_BASELINE, null)).toMutableMap()
@@ -269,6 +277,7 @@ object Ps3CoreSettingOverrides {
 
         resolvedBase.forEach { (path, value) -> set(path, value, "global") }
         game.forEach { (path, value) -> set(path, value, "game:${titleId.orEmpty()}", transient = true) }
+        FORCED_OFF_ANDROID_PATHS.forEach { path -> set(path, "false", "android policy") }
         applyPresentationSettings(context, titleId)
         val redirectPath = "Net@@IP swap list"
         val encodedRedirects = game[redirectPath] ?: resolvedBase[redirectPath]

@@ -246,12 +246,51 @@ object Ps3Runtime {
         ensurePumpsRunning()
         UsbPortals.prepareForGame(context)
         Ps3CoreSettingOverrides.applyForGame(context, titleId)
+        applyVulkanDriverForGame(context, titleId)
         hasRequestedGameBoot = true
         return Ps3Core.boot(path).also { result ->
             if (result == BootResult.NoErrors || result == BootResult.AlreadyAdded) {
                 currentLaunch = path to titleId
                 CoreSettingsTreeCache.invalidateTree()
             }
+        }
+    }
+
+    private fun applyVulkanDriverForGame(context: Context, titleId: String?) {
+        if (state() != EmulatorState.Stopped) return
+        val appContext = context.applicationContext
+        val configuredDriver = runCatching {
+            if (!titleId.isNullOrBlank()) {
+                Ps3GameSettingsRepository(appContext).loadEffective(titleId).customDriverName
+            } else {
+                Ps3CoreConfigRepository(appContext).load().customDriverName
+            }
+        }.getOrDefault("").trim()
+
+        if (configuredDriver.isBlank()) {
+            runCatching { Ps3Core.instance.setVulkanDriver("", "", "") }
+            return
+        }
+        if (!GpuDriverCompatibility.supportsAdrenoToolsCustomDrivers()) {
+            Log.w(TAG, "Skipping custom driver '$configuredDriver': device is not Adreno-compatible")
+            runCatching { Ps3Core.instance.setVulkanDriver("", "", "") }
+            return
+        }
+        val paths = GpuDriverManager(appContext).resolveDriverLaunchPaths(configuredDriver)
+        if (paths == null) {
+            Log.w(TAG, "Custom driver '$configuredDriver' is missing or invalid; using system driver")
+            runCatching { Ps3Core.instance.setVulkanDriver("", "", "") }
+            return
+        }
+        val hookLibDir = appContext.applicationInfo.nativeLibraryDir.orEmpty()
+        val applied = runCatching {
+            Ps3Core.instance.setVulkanDriver(hookLibDir, paths.first, paths.second)
+        }.onFailure {
+            Log.w(TAG, "Failed to invoke setVulkanDriver for '$configuredDriver'", it)
+        }.getOrDefault(false)
+        if (!applied) {
+            Log.w(TAG, "Custom driver '$configuredDriver' did not bind; falling back to system driver")
+            runCatching { Ps3Core.instance.setVulkanDriver("", "", "") }
         }
     }
 

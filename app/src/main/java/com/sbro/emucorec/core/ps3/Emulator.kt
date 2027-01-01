@@ -46,6 +46,7 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.lifecycleScope
 import com.sbro.emucorec.R
 import com.sbro.emucorec.core.BackupSessionGate
+import com.sbro.emucorec.core.CrashReportStore
 import com.sbro.emucorec.core.EmulatorStorage
 import com.sbro.emucorec.core.PlayTimeRepository
 import com.sbro.emucorec.core.PadRemapKeys
@@ -260,7 +261,12 @@ class Emulator : AppCompatActivity(), InputManager.InputDeviceListener {
         window.decorView.setOnCapturedPointerListener(null)
         inputOverlay.dispose()
         bootThread?.interrupt()
-        if (isFinishing) Ps3Runtime.stop() else Ps3Runtime.detachSurface()
+        if (isFinishing) {
+            CrashReportStore.markSessionEndedCleanly(this)
+            Ps3Runtime.stop()
+        } else {
+            Ps3Runtime.detachSurface()
+        }
         super.onDestroy()
     }
 
@@ -282,7 +288,7 @@ class Emulator : AppCompatActivity(), InputManager.InputDeviceListener {
         // (and the library behind it) forever.
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
-                synchronized(bootGate) { Ps3Runtime.requestStop() }
+                Ps3Runtime.requestStop()
                 var waitedMs = 0L
                 while (Ps3Core.instance.saveStateBusy() || Ps3Runtime.state() != EmulatorState.Stopped) {
                     if (waitedMs >= STOP_WAIT_LIMIT_MS) {
@@ -300,6 +306,7 @@ class Emulator : AppCompatActivity(), InputManager.InputDeviceListener {
     }
 
     private fun finishAfterStop() {
+        CrashReportStore.markSessionEndedCleanly(this)
         val returnToNative = intent?.getBooleanExtra(Ps3NativeLibraryMode.RETURN_TO_NATIVE_LIBRARY, false) == true &&
             Ps3NativeLibraryMode.available(this)
         if (returnToNative) {
@@ -389,21 +396,28 @@ class Emulator : AppCompatActivity(), InputManager.InputDeviceListener {
                 // Android preparation ends here. Native boot owns its PPU/SPU progress
                 // and may keep its call active while the guest is already running.
                 preparingGame = false
+                val sessionTitle = currentGameTitle
                 bootThread = thread(name = "emucorec-ps3-game") {
-                    val result = synchronized(bootGate) {
+                    synchronized(bootGate) {
                         if (finishPending || isFinishing || generation != bootGeneration) {
                             // Superseded by a newer launch (or an exit) while
                             // this thread was starting: never boot a stale title.
                             return@thread
                         }
-                        runCatching { Ps3Runtime.boot(this, requestedPath, requestedId) }
-                            .onFailure { Log.e(TAG, "PS3 boot threw", it) }
-                            .getOrDefault(BootResult.GenericError)
                     }
+                    // Record active session before native boot runs, and never hold bootGate
+                    // across blocking Ps3Runtime.boot(...) or finish() can deadlock waiting to stop.
+                    runCatching { CrashReportStore.markSessionStarted(this, requestedId, sessionTitle) }
+                    val result = runCatching { Ps3Runtime.boot(this, requestedPath, requestedId) }
+                        .onFailure { Log.e(TAG, "PS3 boot threw", it) }
+                        .getOrDefault(BootResult.GenericError)
                     if (result != BootResult.NoErrors && result != BootResult.AlreadyAdded) {
                         showBootFailure(result.name, generation)
                     } else {
                         val nativeId = runCatching { Ps3Core.instance.getTitleId() }.getOrDefault("")
+                        if (nativeId.isNotBlank()) {
+                            runCatching { CrashReportStore.updateSessionGame(this, nativeId, sessionTitle) }
+                        }
                         runOnUiThread {
                             if (generation != bootGeneration || finishPending || isFinishing) return@runOnUiThread
                             preparingGame = false
@@ -421,6 +435,7 @@ class Emulator : AppCompatActivity(), InputManager.InputDeviceListener {
         Log.e(TAG, "PS3 boot failed: $reason")
         runOnUiThread {
             if (generation == bootGeneration && !finishPending && !isFinishing) {
+                CrashReportStore.markSessionEndedCleanly(this)
                 preparingGame = false
                 Toast.makeText(this, "${getString(R.string.game_launch_failed)} ($reason)", Toast.LENGTH_LONG).show()
                 finish()
@@ -481,6 +496,7 @@ class Emulator : AppCompatActivity(), InputManager.InputDeviceListener {
     fun setCurrentGameId(gameId: String) {
         if (gameId.isBlank()) return
         _currentGameId = gameId
+        runCatching { CrashReportStore.updateSessionGame(this, gameId, currentGameTitle) }
         refreshGamepadRuntimeInputSettings()
         refreshKeyboardMouseRuntimeSettings()
         if (bootSucceeded && !lifecyclePaused) startPlayTimeSessionIfNeeded()
@@ -543,6 +559,7 @@ class Emulator : AppCompatActivity(), InputManager.InputDeviceListener {
     fun exitEmulation() {
         if (exiting) return
         exiting = true
+        CrashReportStore.markSessionEndedCleanly(this)
         finishPlayTimeSessionIfNeeded()
         finish()
     }
@@ -852,11 +869,8 @@ class Emulator : AppCompatActivity(), InputManager.InputDeviceListener {
     fun createShortcut(gameId: String, gameName: String): Boolean {
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(this)) return false
         val iconFile = File(getExternalFilesDir(null), "cache/icons/$gameId.png")
-        val icon: Bitmap = if (iconFile.isFile) {
-            BitmapFactory.decodeFile(iconFile.path)
-        } else {
-            BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
-        }
+        val icon: Bitmap = (if (iconFile.isFile) BitmapFactory.decodeFile(iconFile.path) else null)
+            ?: BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
         val launchIntent = Intent(this, Emulator::class.java).apply {
             putExtra(EXTRA_TITLE_ID, gameId)
             InstalledGameRepository().findByTitleId(this@Emulator, gameId)?.installPath

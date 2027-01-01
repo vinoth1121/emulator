@@ -1657,6 +1657,16 @@
     <string name="core_update_reset_kept">PS3 펌웨어, 게임 폴더, 조작 설정, 저장 데이터, 커버는 그대로 남습니다.</string>
     <string name="core_update_reset_action">설정 초기화</string>
     <string name="core_update_reset_keep">현재 설정 유지</string>
+    <string name="crash_report_title">이전 게임 세션이 예기치 않게 종료되었습니다</string>
+    <string name="crash_report_body">%1$s 실행이 중단되었습니다 (%2$s). 원인 파악을 위해 보고서를 공유하세요.</string>
+    <string name="crash_report_reason_native_fatal">에뮬레이터 코어 치명적 오류</string>
+    <string name="crash_report_reason_app_crash">앱 충돌</string>
+    <string name="crash_report_reason_low_memory">메모리 부족</string>
+    <string name="crash_report_reason_native_signal">네이티브 충돌 신호</string>
+    <string name="crash_report_reason_anr">앱 응답 없음</string>
+    <string name="crash_report_reason_unknown">예기치 않은 프로세스 종료</string>
+    <string name="crash_report_share">보고서 공유</string>
+    <string name="crash_report_dismiss">닫기</string>
     <string name="core_update_reset_done">설정을 초기화했습니다</string>
     <string name="core_label_fighting_games">격투 게임</string>
     <string name="core_label_shooter_games">슈팅 게임</string>

@@ -28,6 +28,7 @@ class EmuCoreCApp : Application() {
         if (Application.getProcessName().endsWith(DISCORD_PROCESS_SUFFIX)) return
         if (Application.getProcessName() == packageName) {
             registerActivityLifecycleCallbacks(AppVisibility)
+            com.sbro.emucorec.core.CrashReportStore.installUncaughtHandler(this)
         }
         // Before the first window, which takes its speed from here.
         AppMotion.install(this, CustomizationPreferences(this).use { it.animationSpeeds.value })

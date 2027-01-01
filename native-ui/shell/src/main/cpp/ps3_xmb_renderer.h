@@ -220,6 +220,7 @@ private:
     bool opt_open_ = false;
     int opt_idx_ = 0;
     int opt_context_ = 0; // 0=game, 1=save_data, 2=save_state, 3=setting_picker
+    int opt_target_game_ = -1;
     int picker_setting_id_ = -1;
     std::vector<std::string> opt_labels_;
 
@@ -280,6 +281,7 @@ private:
     float idle_sec_ = 0.0f;
     float dim_alpha_ = 0.0f;
     bool initialized_ = false;
+    bool shaped_cache_dirty_ = false;
     mutable std::mutex mutex_;
 };
 

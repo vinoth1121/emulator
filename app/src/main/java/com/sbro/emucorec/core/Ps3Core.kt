@@ -89,6 +89,7 @@ class Ps3Core {
     external fun setAppBackgrounded(backgrounded: Boolean)
     external fun setCardboardVr(enabled: Boolean, size: Int, spacing: Int, vertical: Int)
     external fun setLogLevelFloor(level: Int)
+    external fun setVulkanDriver(hookLibDir: String, driverDir: String, driverLibName: String): Boolean
     external fun initialize(rootDir: String, user: String): Boolean
     external fun installFw(fd: Int, progressId: Long): Boolean
     external fun install(fd: Int, progressId: Long): Boolean

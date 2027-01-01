@@ -151,13 +151,24 @@ class DriveBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
                     val pending = File(archive.workDir, "snapshot.zip")
                     val pendingInfo = File(archive.workDir, "snapshot.json")
                     val info = runCatching { JSONObject(pendingInfo.readText()) }.getOrNull()
-                    val resumed = pending.isFile && info?.optString("email") == email
-                    val snapshot = if (resumed) {
-                        val manifest = ZipFile(pending).use { zip ->
-                            JSONObject(zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().use { it.readText() })
+                    var resumed = pending.isFile && info?.optString("email") == email
+                    val resumedSnapshot = if (resumed) {
+                        runCatching {
+                            val manifest = ZipFile(pending).use { zip ->
+                                val entry = zip.getEntry("manifest.json") ?: error("missing manifest.json")
+                                JSONObject(zip.getInputStream(entry).bufferedReader().use { it.readText() })
+                            }
+                            DriveSnapshot(pending, requireNotNull(info).getString("digest"), manifest)
+                        }.getOrElse {
+                            pending.delete()
+                            pendingInfo.delete()
+                            resumed = false
+                            null
                         }
-                        DriveSnapshot(pending, requireNotNull(info).getString("digest"), manifest)
                     } else {
+                        null
+                    }
+                    val snapshot = resumedSnapshot ?: run {
                         val fresh = archive.create(settings.includeSaveData)
                         if (inputData.getBoolean("automatic", false) && fresh.digest == settings.lastDigest &&
                             api.list().any { it.id == settings.lastFileId }) {

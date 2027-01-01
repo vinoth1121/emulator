@@ -556,7 +556,8 @@ private suspend fun saveHubImage(context: Context, source: File, title: String):
     val resolver = context.contentResolver
     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext false
     val saved = runCatching {
-        resolver.openOutputStream(uri, "w")?.use { output -> source.inputStream().use { it.copyTo(output) } }
+        val stream = resolver.openOutputStream(uri, "w") ?: return@runCatching false
+        stream.use { output -> source.inputStream().use { it.copyTo(output) } }
         true
     }.getOrDefault(false)
     if (saved && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -572,7 +573,7 @@ private data class HubImageFormat(val extension: String, val mimeType: String)
 private fun detectHubImageFormat(file: File): HubImageFormat? {
     val header = ByteArray(12)
     val read = file.inputStream().buffered().use { it.read(header) }
-    if (read >= 8 && header.take(8).map(Byte::toInt) == listOf(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) {
+    if (read >= 8 && header.take(8).map { it.toInt() and 0xff } == listOf(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) {
         return HubImageFormat("png", "image/png")
     }
     if (read >= 3 && header[0].toInt() and 0xff == 0xff && header[1].toInt() and 0xff == 0xd8 && header[2].toInt() and 0xff == 0xff) {

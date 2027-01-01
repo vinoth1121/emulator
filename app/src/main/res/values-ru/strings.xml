@@ -1669,6 +1669,16 @@
     <string name="core_update_reset_kept">Прошивка PS3, папки с играми, управление, сохранения и обложки останутся.</string>
     <string name="core_update_reset_action">Сбросить настройки</string>
     <string name="core_update_reset_keep">Оставить текущие настройки</string>
+    <string name="crash_report_title">Последняя игровая сессия завершилась неожиданно</string>
+    <string name="crash_report_body">%1$s остановилась (%2$s). Поделитесь отчётом, чтобы помочь найти причину.</string>
+    <string name="crash_report_reason_native_fatal">Критическая ошибка ядра эмулятора</string>
+    <string name="crash_report_reason_app_crash">Сбой приложения</string>
+    <string name="crash_report_reason_low_memory">Нехватка памяти</string>
+    <string name="crash_report_reason_native_signal">Сигнал нативного сбоя</string>
+    <string name="crash_report_reason_anr">Приложение не отвечает</string>
+    <string name="crash_report_reason_unknown">Неожиданное завершение процесса</string>
+    <string name="crash_report_share">Поделиться отчётом</string>
+    <string name="crash_report_dismiss">Скрыть</string>
     <string name="core_update_reset_done">Настройки сброшены</string>
     <string name="core_label_fighting_games">Файтинги</string>
     <string name="core_label_shooter_games">Шутеры</string>

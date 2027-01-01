@@ -126,19 +126,20 @@ object ProfileDeviceInfoProvider {
 
 class ProfileDeviceRepository(context: Context) {
     private val appContext = context.applicationContext
-    private val auth = FirebaseAuth.getInstance()
-    private val firestore = FirebaseFirestore.getInstance()
+    private val auth: FirebaseAuth? = FirebaseAvailability.authOrNull()
+    private val firestore: FirebaseFirestore? = FirebaseAvailability.firestoreOrNull()
 
     fun currentDevice(): PlayerDevice = ProfileDeviceInfoProvider.current(appContext)
 
     fun observeDevices(): Flow<List<PlayerDevice>> = callbackFlow {
-        val uid = auth.currentUser?.uid
-        if (uid == null) {
+        val uid = auth?.currentUser?.uid
+        val db = firestore
+        if (uid == null || db == null) {
             trySend(emptyList())
             close()
             return@callbackFlow
         }
-        val registration = firestore.collection(USERS).document(uid).collection(DEVICES)
+        val registration = db.collection(USERS).document(uid).collection(DEVICES)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     close(error)
@@ -152,8 +153,9 @@ class ProfileDeviceRepository(context: Context) {
     }
 
     suspend fun registerCurrentDevice(): PlayerDevice? {
-        val uid = auth.currentUser?.uid ?: return null
-        val ref = firestore.collection(USERS).document(uid).collection(DEVICES)
+        val uid = auth?.currentUser?.uid ?: return null
+        val db = firestore ?: return null
+        val ref = db.collection(USERS).document(uid).collection(DEVICES)
         val local = currentDevice()
         val existing = ref.document(local.deviceId).get().await()
         val allDevices = ref.get().await().documents
@@ -178,7 +180,7 @@ class ProfileDeviceRepository(context: Context) {
         val data = current.toPrivateMap(uid, includeCreatedAt = !existing.exists())
         val previousCurrent = allDevices.filter { it.getBoolean(FIELD_CURRENT) == true }
         val duplicateIds = hardwareDuplicates.mapTo(mutableSetOf()) { it.id }
-        firestore.runBatch { batch ->
+        db.runBatch { batch ->
             previousCurrent.filter { it.id != current.deviceId && it.id !in duplicateIds }.forEach { document ->
                 batch.set(document.reference, mapOf(FIELD_CURRENT to false), SetOptions.merge())
             }
@@ -187,7 +189,7 @@ class ProfileDeviceRepository(context: Context) {
             batch.set(ref.document(current.deviceId), data, SetOptions.merge())
             if (isPublic) {
                 batch.set(
-                    firestore.collection(PUBLIC_PROFILES).document(uid),
+                    db.collection(PUBLIC_PROFILES).document(uid),
                     mapOf(FIELD_PRIMARY_DEVICE to current.toPublicMap(), FIELD_DEVICE_VISIBLE to true),
                     SetOptions.merge()
                 )
@@ -197,28 +199,30 @@ class ProfileDeviceRepository(context: Context) {
     }
 
     suspend fun deleteDevice(deviceId: String) {
-        val uid = auth.currentUser?.uid ?: return
+        val uid = auth?.currentUser?.uid ?: return
+        val db = firestore ?: return
         // Prevent deleting the current device via manual call - UI should block this,
         // but guard here to avoid accidental removal of active session device
         val local = currentDevice()
         if (deviceId == local.deviceId) return
-        firestore.collection(USERS).document(uid).collection(DEVICES).document(deviceId).delete().await()
+        db.collection(USERS).document(uid).collection(DEVICES).document(deviceId).delete().await()
         // If deleted device was public, clear public profile device visibility
         // (public device will be re-set on next register if needed)
     }
 
     suspend fun setPublic(deviceId: String, isPublic: Boolean) {
-        val uid = auth.currentUser?.uid ?: return
-        val deviceRef = firestore.collection(USERS).document(uid).collection(DEVICES).document(deviceId)
+        val uid = auth?.currentUser?.uid ?: return
+        val db = firestore ?: return
+        val deviceRef = db.collection(USERS).document(uid).collection(DEVICES).document(deviceId)
         val snapshot = deviceRef.get().await()
         val device = snapshot.toPlayerDevice() ?: return
         val otherPublicDevices = if (isPublic) {
-            firestore.collection(USERS).document(uid).collection(DEVICES)
+            db.collection(USERS).document(uid).collection(DEVICES)
                 .whereEqualTo(FIELD_PUBLIC, true).get().await().documents.filter { it.id != deviceId }
         } else {
             emptyList()
         }
-        firestore.runBatch { batch ->
+        db.runBatch { batch ->
             otherPublicDevices.forEach { document ->
                 batch.set(document.reference, mapOf(FIELD_PUBLIC to false), SetOptions.merge())
             }
@@ -228,7 +232,7 @@ class ProfileDeviceRepository(context: Context) {
             } else {
                 mapOf(FIELD_PRIMARY_DEVICE to FieldValue.delete(), FIELD_DEVICE_VISIBLE to false)
             }
-            batch.set(firestore.collection(PUBLIC_PROFILES).document(uid), publicPatch, SetOptions.merge())
+            batch.set(db.collection(PUBLIC_PROFILES).document(uid), publicPatch, SetOptions.merge())
         }.await()
     }
 

@@ -141,7 +141,7 @@ internal fun GameMenuEdgeHandleHost(
             onOpen = onOpen,
             onTap = onTap,
             onMove = { dy ->
-                dragged = gameMenuHandlePositionAfterDrag(fraction, dy, containerPx, touchHeightPx)
+                dragged = gameMenuHandlePositionAfterDrag(dragged ?: position, dy, containerPx, touchHeightPx)
             },
             onMoveEnd = {
                 dragged?.let(onPositionCommit)

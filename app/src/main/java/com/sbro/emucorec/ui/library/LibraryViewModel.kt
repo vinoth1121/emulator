@@ -12,6 +12,8 @@ import com.sbro.emucorec.R
 import com.sbro.emucorec.core.CoreBinaryFingerprint
 import com.sbro.emucorec.core.CoreMaintenanceRepository
 import com.sbro.emucorec.core.CoreUpdateResetAction
+import com.sbro.emucorec.core.CrashReportStore
+import com.sbro.emucorec.core.CrashReportSummary
 import com.sbro.emucorec.core.InstallStateBus
 import com.sbro.emucorec.core.decideCoreUpdateResetAction
 import com.sbro.emucorec.data.AppPreferences
@@ -33,7 +35,8 @@ data class LibraryUiState(
     val isLoading: Boolean = true,
     val hasLoadedOnce: Boolean = false,
     val hasGameFolders: Boolean = false,
-    val showCoreResetDialog: Boolean = false
+    val showCoreResetDialog: Boolean = false,
+    val crashReport: CrashReportSummary? = null
 )
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -50,6 +53,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         refresh()
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = runCatching { CrashReportStore.consumeUnexpectedExitIfAny(getApplication()) }
+                .onFailure { error -> Log.e("LibraryViewModel", "Crash report check failed", error) }
+                .getOrNull()
+            if (report != null) {
+                _uiState.update { it.copy(crashReport = report) }
+            }
+        }
         viewModelScope.launch {
             val context = getApplication<Application>()
             val currentFingerprint = withContext(Dispatchers.IO) {
@@ -154,6 +165,33 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val context = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
             AppPreferences(context).lastCoreBinaryFingerprint = resolveCoreFingerprint(context)
+        }
+    }
+
+    fun dismissCrashReport() {
+        if (_uiState.value.crashReport == null) return
+        _uiState.update { it.copy(crashReport = null) }
+        val context = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            CrashReportStore.dismissPendingReport(context)
+        }
+    }
+
+    fun shareCrashReport(context: Context) {
+        val report = _uiState.value.crashReport ?: return
+        val intent = runCatching { CrashReportStore.shareReportIntent(context, report) }
+            .onFailure { error -> Log.e("LibraryViewModel", "Could not build crash report share intent", error) }
+            .getOrNull() ?: return
+        runCatching {
+            val chooser = android.content.Intent.createChooser(intent, context.getString(R.string.crash_report_share)).apply {
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context !is android.app.Activity) {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(chooser)
+        }.onFailure { error ->
+            Log.e("LibraryViewModel", "Could not share crash report", error)
         }
     }
 

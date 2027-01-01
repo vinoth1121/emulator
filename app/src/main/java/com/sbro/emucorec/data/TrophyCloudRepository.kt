@@ -34,18 +34,19 @@ data class TrophyCloudSyncResult(val backedUp: Int = 0, val restored: Int = 0)
  */
 class TrophyCloudRepository(context: Context) {
     private val appContext = context.applicationContext
-    private val auth = FirebaseAuth.getInstance()
-    private val firestore = FirebaseFirestore.getInstance()
+    private val auth: FirebaseAuth? = FirebaseAvailability.authOrNull()
+    private val firestore: FirebaseFirestore? = FirebaseAvailability.firestoreOrNull()
     private val preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     suspend fun sync(): TrophyCloudSyncResult {
-        val uid = auth.currentUser?.uid ?: return TrophyCloudSyncResult()
-        return runCatching { BackupSessionGate.whileStopped { syncLocked(uid) } }
+        val uid = auth?.currentUser?.uid ?: return TrophyCloudSyncResult()
+        val db = firestore ?: return TrophyCloudSyncResult()
+        return runCatching { BackupSessionGate.whileStopped { syncLocked(db, uid) } }
             .getOrDefault(TrophyCloudSyncResult())
     }
 
-    private suspend fun syncLocked(uid: String): TrophyCloudSyncResult {
-        val collection = firestore.collection(USERS).document(uid).collection(TROPHY_BACKUPS)
+    private suspend fun syncLocked(db: FirebaseFirestore, uid: String): TrophyCloudSyncResult {
+        val collection = db.collection(USERS).document(uid).collection(TROPHY_BACKUPS)
         var restored = 0
         collection.get().await().documents.forEach { document ->
             val commId = document.id

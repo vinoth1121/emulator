@@ -1663,6 +1663,16 @@
     <string name="core_update_reset_kept">PS3 firmware\'i, oyun klasörleri, kontroller, kayıtlar ve kapaklar korunur.</string>
     <string name="core_update_reset_action">Ayarları sıfırla</string>
     <string name="core_update_reset_keep">Mevcut ayarları koru</string>
+    <string name="crash_report_title">Son oyun oturumu beklenmedik şekilde sonlandı</string>
+    <string name="crash_report_body">%1$s durduruldu (%2$s). Nedeni belirlemeye yardımcı olmak için raporu paylaşın.</string>
+    <string name="crash_report_reason_native_fatal">Öykünücü çekirdeği kritik hatası</string>
+    <string name="crash_report_reason_app_crash">Uygulama çökmesi</string>
+    <string name="crash_report_reason_low_memory">Yetersiz bellek</string>
+    <string name="crash_report_reason_native_signal">Yerel çökme sinyali</string>
+    <string name="crash_report_reason_anr">Uygulama yanıt vermiyor</string>
+    <string name="crash_report_reason_unknown">Beklenmeyen işlem sonlanması</string>
+    <string name="crash_report_share">Raporu paylaş</string>
+    <string name="crash_report_dismiss">Kapat</string>
     <string name="core_update_reset_done">Ayarlar sıfırlandı</string>
     <string name="core_label_fighting_games">Dövüş oyunları</string>
     <string name="core_label_shooter_games">Nişancı oyunları</string>

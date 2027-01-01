@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -635,12 +636,18 @@ void WaveRenderer::load_palettes(const std::string& path) {
 
     for (int m = 1; m <= 12; ++m) {
         char k[8];
-        std::snprintf(k, sizeof(k), "\"%02d\":{", m);
+        std::snprintf(k, sizeof(k), "\"%02d\":", m);
         size_t p = text.find(k);
         if (p == std::string::npos) continue;
-        size_t end = text.find('}', p);
+        size_t brace = p + std::strlen(k);
+        while (brace < text.size() &&
+               (text[brace] == ' ' || text[brace] == '\t' || text[brace] == '\r' || text[brace] == '\n')) {
+            ++brace;
+        }
+        if (brace >= text.size() || text[brace] != '{') continue;
+        size_t end = text.find('}', brace);
         if (end == std::string::npos) continue;
-        std::string blk = text.substr(p, end - p + 1);
+        std::string blk = text.substr(brace, end - brace + 1);
         MonthPalette& mp = months_[m - 1];
         parse_rgb(blk, "\"day_top\"", mp.day_top);
         parse_rgb(blk, "\"day_mid\"", mp.day_mid);

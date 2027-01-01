@@ -94,13 +94,19 @@ private object LocalBitmapCache {
         decode = ::decodeDownsampled
     )
 
-    fun get(path: String?): Bitmap? = images.get(path)
+    fun get(path: String?): Bitmap? = images.get(path?.let(::cacheKey))
 
-    fun load(path: String?): Bitmap? = images.load(path)
+    fun load(path: String?): Bitmap? = images.load(path?.let(::cacheKey))
 
     fun clear() = images.clear()
 
-    private fun decodeDownsampled(path: String): Bitmap? {
+    private fun cacheKey(path: String): String {
+        val file = java.io.File(path)
+        return if (file.isFile) "$path\u0000${file.length()}\u0000${file.lastModified()}" else path
+    }
+
+    private fun decodeDownsampled(key: String): Bitmap? {
+        val path = key.substringBefore('\u0000')
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null

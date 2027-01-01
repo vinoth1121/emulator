@@ -48,7 +48,9 @@ EmuCoreC is a PlayStation 3 emulator application for Android. It combines a focu
 - Full live settings browser generated from the ECC configuration tree
 - Global and per-game core overrides with isolation between titles
 - Touch controls, physical gamepad mapping, gyroscope mapping, vibration, and custom Adreno GPU drivers
-- Localized interface resources for 12 languages
+- Optional native GLES 3 "PS3 mode" XMB shell (`native-ui/`) that extracts UI assets from your installed firmware
+- In-app unexpected-exit crash reporting with shareable diagnostics logs
+- Localized interface resources for 18 languages
 
 EmuCoreC does not include PlayStation 3 firmware, games, licenses, keys, or copyrighted game assets. Use only content you are legally entitled to use.
 
@@ -103,6 +105,10 @@ Notes on how core updates are integrated are in [core/UPSTREAM.md](core/UPSTREAM
 
 ### App builds
 
+On Linux or CI, GitHub Actions workflow `.github/workflows/android-apk.yml` builds the `arm64-v8a` APK end-to-end (submodules, FFmpeg, ECC core, unit tests, and artifact upload; pushes to `v*` tags publish a GitHub Release). Pass `-PskipCoreBuild=true` to Gradle when you only want to compile/test Kotlin against an already-staged `libemucorec-core.so`.
+
+On Windows:
+
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 .\gradlew.bat :app:assembleDebug
@@ -125,6 +131,7 @@ The content picker accepts direct PS3 files and complete ZIP/RAR volume sets. Ar
 - `app/src/main/cpp` — JNI glue: loads `libemucorec-core.so` and forwards to its `emucorec_*` entry points
 - `android/` — the Android platform layer of ECC (glue, input, build)
 - `core/` — ECC, the emulator core (`core/CMakeLists.txt` is the CMake project root)
+- `native-ui/` — optional standalone GLES 3 PS3 XMB front-end shell
 
 ## Notes
 

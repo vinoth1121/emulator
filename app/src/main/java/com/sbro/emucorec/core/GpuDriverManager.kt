@@ -102,6 +102,29 @@ class GpuDriverManager(private val context: Context) {
 
     fun readMainLibraryName(driverName: String): String? = readMainLibraryName(File(driversRoot(), driverName))
 
+    /**
+     * Resolves an installed driver's directory (with trailing '/') and library filename
+     * safely within app-private driver storage for libadrenotools.
+     */
+    fun resolveDriverLaunchPaths(driverName: String): Pair<String, String>? {
+        val cleanName = driverName.trim()
+        if (cleanName.isBlank() || cleanName == "." || cleanName == ".." ||
+            cleanName.any { it == '/' || it == '\\' || it == ':' }
+        ) return null
+        val driverDir = File(driversRoot(), cleanName)
+        if (!driverDir.isDirectory) return null
+        val mainLib = readMainLibraryName(driverDir) ?: return null
+        return runCatching {
+            val canonicalRoot = driverDir.canonicalFile
+            val driverFile = File(driverDir, mainLib).canonicalFile
+            if (!driverFile.isFile || !driverFile.toPath().startsWith(canonicalRoot.toPath())) {
+                return null
+            }
+            val parentDir = driverFile.parentFile?.absolutePath?.trimEnd('/')?.plus("/") ?: return null
+            parentDir to driverFile.name
+        }.getOrNull()
+    }
+
     private fun readMainLibraryName(driverDir: File): String? {
         val metadataFile = File(driverDir, "driver_name.txt")
         if (!metadataFile.isFile) return null

@@ -37,6 +37,7 @@
 #include "Emu/RSX/Overlays/overlay_utils.h"
 #include "Emu/RSX/RSXThread.h"
 #include "Emu/RSX/VK/vkutils/instance.h"
+#include "Emu/RSX/VK/vk_android_loader.h"
 #ifdef RSX_GLES
 #include "Emu/RSX/GL/OpenGL.h"
 #endif
@@ -90,10 +91,12 @@
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
+#include <fcntl.h>
 #include <filesystem>
 #include <functional>
 #include <iterator>
@@ -105,6 +108,7 @@
 #include <string>
 #include <sys/resource.h>
 #include <thread>
+#include <unistd.h>
 #include <unordered_set>
 #include <vector>
 
@@ -151,6 +155,8 @@ extern std::string g_android_executable_dir;
 extern std::string g_android_config_dir;
 extern std::string g_android_cache_dir;
 extern std::string g_android_private_cache_dir;
+static std::string g_crash_report_path;
+static std::string g_log_file_path;
 // Exact SoC identity as reported by Android (Build.SOC_MANUFACTURER/SOC_MODEL),
 // handed in through emucorec_setSocInfo. MIDRs cannot identify the SoC.
 static std::string g_android_soc_info;
@@ -632,6 +638,55 @@ void jit_announce(uptr, usz, std::string_view);
   fmt::append(buf, "\nDate: \"%s\"", std::chrono::system_clock::now());
 
   __android_log_write(ANDROID_LOG_FATAL, "ECC", buf.c_str());
+
+  // Persist fatal diagnostics atomically without throwing C++ streams or
+  // touching ECC's guest memory signal handlers.
+  if (!g_crash_report_path.empty()) {
+    auto write_all = [](int fd, const char *data, size_t len) {
+      size_t off = 0;
+      while (off < len) {
+        const ssize_t n = ::write(fd, data + off, len - off);
+        if (n > 0) {
+          off += static_cast<size_t>(n);
+        } else if (n < 0 && errno == EINTR) {
+          continue;
+        } else {
+          break;
+        }
+      }
+    };
+
+    const std::string tmp_path = g_crash_report_path + ".tmp";
+    const int out_fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (out_fd >= 0) {
+      write_all(out_fd, buf.data(), buf.size());
+      write_all(out_fd, "\n", 1);
+
+      if (!g_log_file_path.empty()) {
+        const int log_fd = ::open(g_log_file_path.c_str(), O_RDONLY);
+        if (log_fd >= 0) {
+          const off_t end = ::lseek(log_fd, 0, SEEK_END);
+          if (end > 0) {
+            constexpr off_t kMaxTail = 4096;
+            const off_t start = end > kMaxTail ? end - kMaxTail : 0;
+            if (::lseek(log_fd, start, SEEK_SET) >= 0) {
+              char tail[kMaxTail];
+              const ssize_t read_n = ::read(log_fd, tail, sizeof(tail));
+              if (read_n > 0) {
+                static constexpr char kHeader[] = "\n--- emucorec.log tail ---\n";
+                write_all(out_fd, kHeader, sizeof(kHeader) - 1);
+                write_all(out_fd, tail, static_cast<size_t>(read_n));
+              }
+            }
+          }
+          ::close(log_fd);
+        }
+      }
+
+      ::close(out_fd);
+      ::rename(tmp_path.c_str(), g_crash_report_path.c_str());
+    }
+  }
 
   jit_announce(0, 0, "");
   utils::trap();
@@ -2243,6 +2298,20 @@ extern "C" void emucorec_setSocInfo(std::string_view socInfo) {
   g_android_soc_info = std::string(socInfo);
 }
 
+extern "C" bool emucorec_setVulkanDriverHandle(void *handle) {
+#ifdef __ANDROID__
+  vk::android::set_driver_handle(handle);
+  const bool ok = handle == nullptr ? !vk::android::using_custom_driver()
+                                    : vk::android::using_custom_driver();
+  if (!ok) {
+    emucorec_android.error("Vulkan driver bind failed: %s", vk::android::last_error());
+  }
+  return ok;
+#else
+  return handle == nullptr;
+#endif
+}
+
 extern "C" void emucorec_setPrivateCacheDir(std::string_view dir) {
   g_android_private_cache_dir = std::string(dir);
   if (!g_android_private_cache_dir.empty() && g_android_private_cache_dir.back() != '/') {
@@ -2273,6 +2342,7 @@ extern "C" bool emucorec_initialize(std::string_view rootDir,
     g_android_executable_dir = rootDirStr;
     g_android_config_dir = rootDirStr + "config/";
     g_android_cache_dir = rootDirStr + "cache/";
+    g_crash_report_path = rootDirStr + "native_fatal.txt";
 
 #ifdef EMUCOREC_PGO_GENERATE
   // Now, not earlier: the path is built from g_android_cache_dir.
@@ -2317,22 +2387,16 @@ extern "C" bool emucorec_initialize(std::string_view rootDir,
     }
 
     // preserve old log file
-    if (std::filesystem::exists(fs::get_log_dir() + "emucorec.log")) {
+    g_log_file_path = fs::get_log_dir() + "emucorec.log";
+    if (std::filesystem::exists(g_log_file_path)) {
       std::error_code ec;
       std::filesystem::remove(fs::get_log_dir() + "emucorec.old.log", ec);
-      std::filesystem::rename(fs::get_log_dir() + "emucorec.log",
-                              fs::get_log_dir() + "emucorec.old.log", ec);
-    } else if (std::filesystem::exists(fs::get_log_dir() + "emucorec.log")) {
-      // One-time migration: keep the previous session's log readable under the
-      // new name instead of orphaning the file the old release wrote.
-      std::error_code ec;
-      std::filesystem::remove(fs::get_log_dir() + "emucorec.old.log", ec);
-      std::filesystem::rename(fs::get_log_dir() + "emucorec.log",
+      std::filesystem::rename(g_log_file_path,
                               fs::get_log_dir() + "emucorec.old.log", ec);
     }
 
     // Limit log size to ~25% of free space
-    log_file = logs::make_file_listener(fs::get_log_dir() + "emucorec.log",
+    log_file = logs::make_file_listener(g_log_file_path,
                                         stats.avail_free / 4);
   }
 
@@ -3797,8 +3861,9 @@ static bool installIso(JNIEnv *env, fs::file &&file, jlong progressId) {
   auto sfo = psf::load_object(sfoFile, "iso://PS3_GAME/PARAM.SFO");
   auto titleId = safe_psf_get_string(sfo, "TITLE_ID");
 
-  if (titleId.empty()) {
-    progress.failure("Failed to fetch TITLE_ID from PARAM.SFO in ISO");
+  if (titleId.empty() || titleId == "." || titleId == ".." ||
+      titleId.find_first_of("/\\:") != std::string_view::npos) {
+    progress.failure("Invalid TITLE_ID in PARAM.SFO in ISO");
     return false;
   }
 
@@ -3869,6 +3934,15 @@ static bool installIso(JNIEnv *env, fs::file &&file, jlong progressId) {
                        titleId, dirs.size(), files.size(), totalBytes);
 
   std::error_code ec;
+  const bool existedBefore = std::filesystem::exists(destinationPath, ec);
+  ec.clear();
+  auto cleanup_partial = [&]() {
+    if (!existedBefore) {
+      std::error_code cleanup_ec;
+      std::filesystem::remove_all(destinationPath, cleanup_ec);
+    }
+  };
+
   if (!std::filesystem::create_directories(destinationPath, ec) && ec) {
     progress.failure(fmt::format("Failed to create dir %s: %s",
                                  destinationPath.string(), ec.message()));
@@ -3879,16 +3953,23 @@ static bool installIso(JNIEnv *env, fs::file &&file, jlong progressId) {
     auto dest = destinationPath / dirPath;
     std::filesystem::create_directories(dest, ec);
     if (ec) {
+      cleanup_partial();
       progress.failure(fmt::format("Failed to create dir %s: %s",
                                    dest.string(), ec.message()));
       return false;
     }
   }
 
-  progress.report(0, totalBytes);
+  if (!progress.report(0, totalBytes)) {
+    cleanup_partial();
+    progress.failure("ISO installation cancelled");
+    return false;
+  }
 
   std::vector<u8> buffer(4 * 1024 * 1024);
   u64 processedBytes = 0;
+  u64 lastReportedBytes = 0;
+  constexpr u64 kCancelCheckInterval = 16 * 1024 * 1024;
 
   for (auto &[isoPath, parts] : files) {
     auto dest = destinationPath / isoPath;
@@ -3896,6 +3977,7 @@ static bool installIso(JNIEnv *env, fs::file &&file, jlong progressId) {
     if (!out.open(dest.string(),
                   fs::open_mode::create + fs::open_mode::trunc +
                       fs::open_mode::write)) {
+      cleanup_partial();
       progress.failure(fmt::format("Failed to write file: %s", dest.string()));
       return false;
     }
@@ -3906,21 +3988,40 @@ static bool installIso(JNIEnv *env, fs::file &&file, jlong progressId) {
       while (remaining) {
         const u64 chunk = std::min<u64>(buffer.size(), remaining);
         if (!file.read(buffer.data(), chunk)) {
+          out.close();
+          cleanup_partial();
           progress.failure(
               fmt::format("Failed to read %s in ISO", isoPath));
           return false;
         }
         if (!out.write(buffer.data(), chunk)) {
+          out.close();
+          cleanup_partial();
           progress.failure(
               fmt::format("Failed to write file: %s", dest.string()));
           return false;
         }
         remaining -= chunk;
         processedBytes += chunk;
+        if (processedBytes - lastReportedBytes >= kCancelCheckInterval) {
+          lastReportedBytes = processedBytes;
+          if (!progress.report(processedBytes, totalBytes)) {
+            out.close();
+            cleanup_partial();
+            progress.failure("ISO installation cancelled");
+            return false;
+          }
+        }
       }
     }
 
-    progress.report(processedBytes, totalBytes);
+    if (!progress.report(processedBytes, totalBytes)) {
+      out.close();
+      cleanup_partial();
+      progress.failure("ISO installation cancelled");
+      return false;
+    }
+    lastReportedBytes = processedBytes;
   }
 
   progress.success(processedBytes);

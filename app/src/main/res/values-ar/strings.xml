@@ -1673,6 +1673,16 @@
     <string name="core_update_reset_kept">يبقى البرنامج الثابت لـ PS3 ومجلدات الألعاب والتحكم وملفات الحفظ والأغلفة.</string>
     <string name="core_update_reset_action">إعادة ضبط الإعدادات</string>
     <string name="core_update_reset_keep">الإبقاء على الإعدادات الحالية</string>
+    <string name="crash_report_title">انتهت جلسة اللعب الأخيرة بشكل غير متوقع</string>
+    <string name="crash_report_body">توقفت %1$s (%2$s). شارك التقرير للمساعدة في تشخيص السبب.</string>
+    <string name="crash_report_reason_native_fatal">خطأ فادح في نواة المحاكي</string>
+    <string name="crash_report_reason_app_crash">تعطل التطبيق</string>
+    <string name="crash_report_reason_low_memory">نفاد الذاكرة</string>
+    <string name="crash_report_reason_native_signal">إشارة تعطل أصلية</string>
+    <string name="crash_report_reason_anr">توقف التطبيق عن الاستجابة</string>
+    <string name="crash_report_reason_unknown">إنهاء غير متوقع للعملية</string>
+    <string name="crash_report_share">مشاركة التقرير</string>
+    <string name="crash_report_dismiss">إغلاق</string>
     <string name="core_update_reset_done">أُعيد ضبط الإعدادات</string>
     <string name="core_label_fighting_games">ألعاب القتال</string>
     <string name="core_label_shooter_games">ألعاب التصويب</string>

@@ -14,10 +14,12 @@ import com.sbro.emucorec.core.ArchivePreparationException
 import com.sbro.emucorec.core.InstallStateBus
 import com.sbro.emucorec.core.NativeInstallProgress
 import com.sbro.emucorec.core.Ps3InstallBridge
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import java.io.File
@@ -79,11 +81,13 @@ class SetupInstallViewModel(application: Application) : AndroidViewModel(applica
         )
         val prepared = try {
             ArchiveContentInstaller.prepare(appContext, paths.map(::File)) { archiveName ->
-                _uiState.value = _uiState.value.copy(
-                    progress = 0f,
-                    indeterminate = true,
-                    detail = appContext.getString(R.string.install_dialog_extracting_archive, archiveName),
-                )
+                _uiState.update {
+                    it.copy(
+                        progress = 0f,
+                        indeterminate = true,
+                        detail = appContext.getString(R.string.install_dialog_extracting_archive, archiveName),
+                    )
+                }
             }
         } catch (error: ArchivePreparationException) {
             return@runInstall finishError(
@@ -117,7 +121,9 @@ class SetupInstallViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 block()
-            } catch (error: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
                 finishError(appContext.getString(R.string.install_dialog_unexpected_error), error.message)
             } finally {
                 stagedFilesToCleanup.forEach { DocumentPathResolver.cleanupStagedFile(appContext, it) }
@@ -144,36 +150,42 @@ class SetupInstallViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private fun handleProgress(progress: NativeInstallProgress) {
-        _uiState.value = _uiState.value.copy(
-            progress = (progress.progress.coerceIn(0f, 1f) * 100f),
-            indeterminate = progress.total <= 0f,
-            current = progress.current.takeIf { it > 0f }?.roundToInt(),
-            total = progress.total.takeIf { it > 0f }?.roundToInt(),
-            detail = progress.detail?.takeIf(String::isNotBlank),
-        )
+        _uiState.update {
+            it.copy(
+                progress = (progress.progress.coerceIn(0f, 1f) * 100f),
+                indeterminate = progress.total <= 0f,
+                current = progress.current.takeIf { value -> value > 0f }?.roundToInt(),
+                total = progress.total.takeIf { value -> value > 0f }?.roundToInt(),
+                detail = progress.detail?.takeIf(String::isNotBlank),
+            )
+        }
     }
 
     private fun finishSuccess(message: String) {
         InstallStateBus.notifyCompleted()
-        _uiState.value = _uiState.value.copy(
-            status = InstallStatus.Success,
-            progress = 100f,
-            indeterminate = false,
-            current = null,
-            total = null,
-            detail = null,
-            message = message,
-        )
+        _uiState.update {
+            it.copy(
+                status = InstallStatus.Success,
+                progress = 100f,
+                indeterminate = false,
+                current = null,
+                total = null,
+                detail = null,
+                message = message,
+            )
+        }
     }
 
     private fun finishError(message: String, detail: String? = null) {
-        _uiState.value = _uiState.value.copy(
-            status = InstallStatus.Error,
-            current = null,
-            total = null,
-            message = message,
-            detail = detail?.takeIf(String::isNotBlank),
-        )
+        _uiState.update {
+            it.copy(
+                status = InstallStatus.Error,
+                current = null,
+                total = null,
+                message = message,
+                detail = detail?.takeIf(String::isNotBlank),
+            )
+        }
     }
 
     private fun archiveErrorMessage(reason: ArchivePreparationError): String = appContext.getString(

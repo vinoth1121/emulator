@@ -16,9 +16,11 @@ import com.sbro.emucorec.data.Ps3Trophy
 import com.sbro.emucorec.data.TrophyRepository
 import com.sbro.emucorec.data.Ps3TrophySet
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -56,6 +58,7 @@ class AchievementsViewModel(application: Application) : AndroidViewModel(applica
     private val assistRepository = AchievementAssistRepository(application)
     private val preferences = AppPreferences(application)
     private var requestedTitleId: String? = null
+    private var refreshJob: Job? = null
 
     private val _uiState = MutableStateFlow(AchievementsUiState())
     val uiState: StateFlow<AchievementsUiState> = _uiState.asStateFlow()
@@ -75,22 +78,27 @@ class AchievementsViewModel(application: Application) : AndroidViewModel(applica
 
     fun refresh(focusTitleId: String? = requestedTitleId) {
         val context = getApplication<Application>()
-        val selected = _uiState.value.selectedCommunicationId
-        val assist = _uiState.value.trophyAssist
+        val selectedAtStart = _uiState.value.selectedCommunicationId
         val language = resolveTargetLanguage()
         val activeTitleId = focusTitleId?.takeIf(String::isNotBlank) ?: requestedTitleId
+        val explicitFocus = focusTitleId?.takeIf(String::isNotBlank)
         requestedTitleId = activeTitleId
-        viewModelScope.launch(Dispatchers.IO) {
-            _uiState.value = _uiState.value.copy(isLoading = true)
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isLoading = true) }
             val sets = runCatching { repository.list(context) }
                 .getOrElse { error ->
                     Log.e(TAG, "Trophy scan failed", error)
                     emptyList()
                 }
-            val titleIdToSelect = requestedTitleId
-            _uiState.value = AchievementsUiState(
-                sets = sets,
-                selectedCommunicationId = titleIdToSelect
+            _uiState.update { current ->
+                val userChangedSelection = current.selectedCommunicationId != selectedAtStart
+                val selectedId = when {
+                    userChangedSelection -> current.selectedCommunicationId?.takeIf { id ->
+                        sets.any { it.communicationId.equals(id, ignoreCase = true) }
+                    }
+                    else -> null
+                } ?: (if (explicitFocus != null || !userChangedSelection) requestedTitleId else null)
                     ?.let { titleId ->
                         sets.firstOrNull {
                             it.titleId.equals(titleId, ignoreCase = true) ||
@@ -98,21 +106,24 @@ class AchievementsViewModel(application: Application) : AndroidViewModel(applica
                                 it.gameTitle.equals(titleId, ignoreCase = true)
                         }?.communicationId
                     }
-                    ?: selected?.takeIf { id ->
+                    ?: selectedAtStart?.takeIf { id ->
                         sets.any { it.communicationId.equals(id, ignoreCase = true) }
                     }
-                    ?: sets.firstOrNull()?.communicationId,
-                isLoading = false,
-                hasLoadedOnce = true,
-                targetLanguageTag = language.tag,
-                targetLanguageName = language.name,
-                trophyAssist = assist
-            )
+                    ?: sets.firstOrNull()?.communicationId
+                current.copy(
+                    sets = sets,
+                    selectedCommunicationId = selectedId,
+                    isLoading = false,
+                    hasLoadedOnce = true,
+                    targetLanguageTag = language.tag,
+                    targetLanguageName = language.name,
+                )
+            }
         }
     }
 
     fun selectSet(communicationId: String) {
-        _uiState.value = _uiState.value.copy(selectedCommunicationId = communicationId)
+        _uiState.update { it.copy(selectedCommunicationId = communicationId) }
     }
 
     fun assistKey(set: Ps3TrophySet, trophy: Ps3Trophy): String = "${set.communicationId}:${trophy.id}"
@@ -185,10 +196,11 @@ class AchievementsViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private fun updateAssist(key: String, transform: (TrophyAssistUiState) -> TrophyAssistUiState) {
-        val current = _uiState.value
-        val next = current.trophyAssist.toMutableMap()
-        next[key] = transform(next[key] ?: TrophyAssistUiState())
-        _uiState.value = current.copy(trophyAssist = next)
+        _uiState.update { current ->
+            val next = current.trophyAssist.toMutableMap()
+            next[key] = transform(next[key] ?: TrophyAssistUiState())
+            current.copy(trophyAssist = next)
+        }
     }
 
     private fun resolveTargetLanguage(): AssistLanguage {

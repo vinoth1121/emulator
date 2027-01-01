@@ -11,21 +11,59 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION=8.1.1
 API=29
-LOCAL="${LOCALAPPDATA//\\//}"
-NDK="${NDK_DIR:-$LOCAL/Android/Sdk/ndk/29.0.14206865}"
 SRC_DIR="${FFMPEG_SRC_DIR:-$ROOT/app/build/ffmpeg-src}"
 OUT_DIR="${FFMPEG_OUT_DIR:-$ROOT/app/build/ffmpeg-android}"
-MAKE="${FFMPEG_MAKE:-$LOCAL/mingw/mingw64/bin/mingw32-make.exe}"
-JOBS="${FFMPEG_JOBS:-8}"
+HOST_OS="$(uname -s)"
 
-TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/windows-x86_64"
-CC="$TOOLCHAIN/bin/clang"
-AR="$LOCAL/mingw/mingw64/bin/ar"
-RANLIB="$LOCAL/mingw/mingw64/bin/ranlib"
-NM="$LOCAL/mingw/mingw64/bin/nm"
-STRIP="$TOOLCHAIN/bin/llvm-strip"
-SYSROOT="$TOOLCHAIN/sysroot"
-HOST_CC="$LOCAL/mingw/mingw64/bin/gcc"
+case "$HOST_OS" in
+  MINGW*|MSYS*|CYGWIN*)
+    LOCAL="${LOCALAPPDATA//\\//}"
+    NDK="${NDK_DIR:-$LOCAL/Android/Sdk/ndk/29.0.14206865}"
+    MAKE="${FFMPEG_MAKE:-$LOCAL/mingw/mingw64/bin/mingw32-make.exe}"
+    JOBS="${FFMPEG_JOBS:-8}"
+    TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/windows-x86_64"
+    CC="$TOOLCHAIN/bin/clang"
+    AR="$LOCAL/mingw/mingw64/bin/ar"
+    RANLIB="$LOCAL/mingw/mingw64/bin/ranlib"
+    NM="$LOCAL/mingw/mingw64/bin/nm"
+    STRIP="$TOOLCHAIN/bin/llvm-strip"
+    SYSROOT="$TOOLCHAIN/sysroot"
+    HOST_CC="${HOST_CC:-$LOCAL/mingw/mingw64/bin/gcc}"
+    ;;
+  Darwin*)
+    SDK_DEFAULT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+    NDK="${NDK_DIR:-$SDK_DEFAULT/ndk/29.0.14206865}"
+    MAKE="${FFMPEG_MAKE:-$(command -v make)}"
+    JOBS="${FFMPEG_JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
+    TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64"
+    CC="$TOOLCHAIN/bin/clang"
+    AR="$TOOLCHAIN/bin/llvm-ar"
+    RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+    NM="$TOOLCHAIN/bin/llvm-nm"
+    STRIP="$TOOLCHAIN/bin/llvm-strip"
+    SYSROOT="$TOOLCHAIN/sysroot"
+    HOST_CC="${HOST_CC:-$(command -v clang || command -v cc)}"
+    ;;
+  *)
+    SDK_DEFAULT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+    NDK="${NDK_DIR:-$SDK_DEFAULT/ndk/29.0.14206865}"
+    MAKE="${FFMPEG_MAKE:-$(command -v make)}"
+    JOBS="${FFMPEG_JOBS:-$(nproc 2>/dev/null || echo 4)}"
+    TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+    CC="$TOOLCHAIN/bin/clang"
+    AR="$TOOLCHAIN/bin/llvm-ar"
+    RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+    NM="$TOOLCHAIN/bin/llvm-nm"
+    STRIP="$TOOLCHAIN/bin/llvm-strip"
+    SYSROOT="$TOOLCHAIN/sysroot"
+    HOST_CC="${HOST_CC:-$(command -v gcc || command -v clang || command -v cc)}"
+    ;;
+esac
+
+if [ ! -x "$CC" ]; then
+  echo "EmuCoreC: NDK clang not found at $CC (set NDK_DIR or ANDROID_HOME)" >&2
+  exit 1
+fi
 
 # Download and unpack the source once.
 if [ ! -f "$SRC_DIR/FFmpeg-n$VERSION/configure" ]; then
@@ -89,7 +127,11 @@ fi
 # file is frequently missing when ar runs); re-archive from the object globs.
 cd "$SRC_DIR/FFmpeg-n$VERSION"
 for lib in libavcodec libavformat libavutil libswscale libswresample; do
-  if [ ! -s "$lib/$lib.a" ] || [ "$(stat -c%s "$lib/$lib.a")" -lt 1000 ]; then
+  LIB_SIZE=0
+  if [ -f "$lib/$lib.a" ]; then
+    LIB_SIZE="$(stat -c%s "$lib/$lib.a" 2>/dev/null || stat -f%z "$lib/$lib.a" 2>/dev/null || echo 0)"
+  fi
+  if [ ! -s "$lib/$lib.a" ] || [ "$LIB_SIZE" -lt 1000 ]; then
     echo "EmuCoreC: re-archiving $lib from object glob"
     "$AR" rcs "$lib/$lib.a" $(find "$lib" -name "*.o" ! -path "*tests*")
   fi

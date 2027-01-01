@@ -1668,6 +1668,16 @@
     <string name="core_update_reset_kept">El firmware de PS3, las carpetas de juegos, los controles, los guardados y las carátulas se conservan.</string>
     <string name="core_update_reset_action">Restablecer los ajustes</string>
     <string name="core_update_reset_keep">Mantener los ajustes actuales</string>
+    <string name="crash_report_title">La última sesión de juego terminó inesperadamente</string>
+    <string name="crash_report_body">%1$s se detuvo (%2$s). Comparte el informe para ayudar a diagnosticar la causa.</string>
+    <string name="crash_report_reason_native_fatal">Error fatal del núcleo del emulador</string>
+    <string name="crash_report_reason_app_crash">Fallo de la aplicación</string>
+    <string name="crash_report_reason_low_memory">Memoria insuficiente</string>
+    <string name="crash_report_reason_native_signal">Señal de fallo nativo</string>
+    <string name="crash_report_reason_anr">La aplicación dejó de responder</string>
+    <string name="crash_report_reason_unknown">Cierre inesperado del proceso</string>
+    <string name="crash_report_share">Compartir informe</string>
+    <string name="crash_report_dismiss">Descartar</string>
     <string name="core_update_reset_done">Ajustes restablecidos</string>
     <string name="core_label_fighting_games">Juegos de lucha</string>
     <string name="core_label_shooter_games">Juegos de disparos</string>

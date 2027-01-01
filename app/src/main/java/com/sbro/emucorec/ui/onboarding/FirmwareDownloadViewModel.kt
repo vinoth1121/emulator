@@ -19,6 +19,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -64,23 +66,29 @@ class FirmwareDownloadViewModel(application: Application) : AndroidViewModel(app
             try {
                 val file = download(source)
                 withContext(Dispatchers.Main) {
-                    _state.value = _state.value.copy(
-                        status = FirmwareDownloadStatus.Completed,
-                        progress = 1f,
-                        bytesDownloaded = file.length(),
-                        totalBytes = file.length(),
-                        resultFileUri = "file://${file.absolutePath}"
-                    )
+                    if (!currentCoroutineContext().isActive) return@withContext
+                    _state.update {
+                        it.copy(
+                            status = FirmwareDownloadStatus.Completed,
+                            progress = 1f,
+                            bytesDownloaded = file.length(),
+                            totalBytes = file.length(),
+                            resultFileUri = "file://${file.absolutePath}"
+                        )
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 Log.e(TAG, "Firmware download failed", error)
                 withContext(Dispatchers.Main) {
-                    _state.value = _state.value.copy(
-                        status = FirmwareDownloadStatus.Failed,
-                        errorMessage = error.message
-                    )
+                    if (!currentCoroutineContext().isActive) return@withContext
+                    _state.update {
+                        it.copy(
+                            status = FirmwareDownloadStatus.Failed,
+                            errorMessage = error.message
+                        )
+                    }
                 }
             } finally {
                 currentJob = null
@@ -134,7 +142,7 @@ class FirmwareDownloadViewModel(application: Application) : AndroidViewModel(app
                 throw RuntimeException("Unexpected firmware size: ${connection.contentLengthLong} bytes")
             }
 
-            _state.value = _state.value.copy(totalBytes = totalLength)
+            _state.update { it.copy(totalBytes = totalLength) }
 
             val digest = MessageDigest.getInstance("SHA-256")
             var downloadedBytes = 0L
@@ -153,11 +161,15 @@ class FirmwareDownloadViewModel(application: Application) : AndroidViewModel(app
                         if (total - lastEmitted > 512 * 1024) {
                             lastEmitted = total
                             val progress = if (totalLength > 0) total.toFloat() / totalLength else 0f
-                            _state.value = _state.value.copy(
-                                bytesDownloaded = total,
-                                totalBytes = totalLength,
-                                progress = progress.coerceIn(0f, 1f)
-                            )
+                            if (currentCoroutineContext().isActive) {
+                                _state.update {
+                                    it.copy(
+                                        bytesDownloaded = total,
+                                        totalBytes = totalLength,
+                                        progress = progress.coerceIn(0f, 1f)
+                                    )
+                                }
+                            }
                         }
                     }
                     output.flush()
