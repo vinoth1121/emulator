@@ -83,11 +83,11 @@ jobs:
           echo "CCACHE_MAXSIZE=4G" >> "$GITHUB_ENV"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses > /dev/null
+          (yes || true) | sdkmanager --licenses > /dev/null
           sdkmanager \
             "platforms;${ANDROID_PLATFORM}" \
             "build-tools;${BUILD_TOOLS_VERSION}" \
